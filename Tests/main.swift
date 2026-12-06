@@ -2278,6 +2278,39 @@ let rxPick = CodexUsageParser.freshest([(label: "vps7", answer: rx!),
 check("Codex с машин: берётся самый свежий снимок", rxPick?.label, "mono")
 check("Codex с машин: пусто - ничего", CodexUsageParser.freshest([]) == nil)
 
+// --- Claude с удалённой машины (1.24.0) -----------------------------------
+// Форма тела - как в ответе API на 06.12.2026: limits и окна верхнего уровня.
+let clNow = Date(timeIntervalSince1970: 1796600000)
+let clBody: [String: Any] = [
+    "five_hour": ["utilization": 8.0, "resets_at": "2026-12-07T04:30:00+00:00"],
+    "seven_day": ["utilization": 22.0, "resets_at": "2026-12-13T00:00:00+00:00"],
+    "extra_usage": ["is_enabled": true, "monthly_limit": 5000, "used_credits": 0.0, "decimal_places": 2],
+]
+let clSnap = ClaudeSnapshot.from(["at": 1796599800.5, "body": clBody])
+check("Claude с машины: снимок разобран", clSnap != nil)
+check("Claude с машины: время снимка", clSnap?.at.timeIntervalSince1970 ?? 0, 1796599800.5)
+let clU = ClaudeSource.usable(clSnap, now: clNow)
+check("Claude с машины: окно", clU?.bucket("five_hour")?.pct ?? -1, 8)
+check("Claude с машины: неделя", clU?.bucket("seven_day")?.pct ?? -1, 22)
+check("Claude с машины: время данных - время снимка", clU?.fetchedAt.timeIntervalSince1970 ?? 0, 1796599800.5)
+check("Claude с машины: снимок старше 15 минут не берётся - спросит мак",
+      ClaudeSource.usable(clSnap, now: clNow.addingTimeInterval(16 * 60)) == nil)
+check("Claude с машины: свежий - мак не спрашивает", ClaudeSource.fresh(clU, now: clNow))
+check("Claude с машины: устарел - мак спрашивает сам", !ClaudeSource.fresh(clU, now: clNow.addingTimeInterval(16 * 60)))
+check("Claude с машины: нет снимка - мак спрашивает сам", !ClaudeSource.fresh(nil))
+check("Claude с машины: без тела - не снимок", ClaudeSnapshot.from(["at": 1.0]) == nil)
+check("Claude с машины: без времени - не снимок", ClaudeSnapshot.from(["body": clBody]) == nil)
+check("Claude с машины: nil - не снимок", ClaudeSnapshot.from(nil) == nil)
+let clLater = ClaudeSnapshot.from(["at": 1796599900.0, "body": clBody])!
+check("Claude с машин: самый свежий снимок",
+      ClaudeSource.freshest([(label: "vps7", snap: clSnap!), (label: "mono", snap: clLater)])?.label, "mono")
+let clAns = RemoteScan.parse(Data(#"{"windows":[],"claude":{"at":1796599800,"body":{"five_hour":{"utilization":8.0}}}}"#.utf8), expected: 0)
+if case .success(let r) = clAns {
+    check("Claude с машины: едет в ответе обхода", r.claude != nil)
+} else {
+    check("Claude с машины: едет в ответе обхода", false)
+}
+
 // Источник Codex: есть машины - только с них, к chatgpt.com с мака ни шагу.
 check("Codex: машин нет - свой запрос",
       CodexSource.next(hasTargets: false, scanned: true, hasSnapshot: false, fresh: false) == .askAPI)

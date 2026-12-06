@@ -72,13 +72,15 @@ def bash_call(n, cmd, seconds_ago, result):
     return [call, answer]
 
 
-def run(root):
+def run(root, home=None):
     now = int(dt.datetime.now().timestamp())
     args = [sys.executable, "-I", "-", str(now - 3600),
             "flags:activity=0;pwin=0", os.path.join(root, "projects")]
     # Codex - только подставной: без этого скрипт читал бы журналы Codex
     # той машины, где идут проверки.
     env = dict(os.environ, CODEX_HOME=os.path.join(root, "codex"))
+    # Свой HOME - чтобы снимок Claude брался подставной, а не этой машины.
+    env["HOME"] = home or os.path.join(root, "nohome")
     out = subprocess.run(args, input=script(), capture_output=True, text=True, timeout=60, env=env)
     if out.returncode != 0:
         print(out.stderr)
@@ -153,6 +155,7 @@ def main():
         os.makedirs(os.path.join(root, "sessions"))
         ans = run(root)
         check("Codex нет - ключ пуст, остальное на месте", ans.get("codex") is None and "windows" in ans)
+        check("снимка Claude нет - ключ пуст", ans.get("claude") is None)
 
         today = dt.date.today()
         day = os.path.join(root, "codex", "sessions", "%04d" % today.year,
@@ -208,6 +211,21 @@ def main():
         os.utime(newer, None)
         cx = run(root).get("codex") or {}
         check("Codex: пустой свежий журнал - снимок из прошлого", (cx.get("primary") or {}).get("used_percent") == 12.0)
+
+    # Claude (1.24.0): готовый снимок ответа API из ~/.cache/climits.
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, "projects"))
+        os.makedirs(os.path.join(root, "sessions"))
+        os.makedirs(os.path.join(root, "home", ".cache", "climits"))
+        snap = {"at": 1796599800.5, "body": {"five_hour": {"utilization": 8.0}}}
+        with open(os.path.join(root, "home", ".cache", "climits", "claude-usage.json"), "w") as fh:
+            json.dump(snap, fh)
+        ans = run(root, home=os.path.join(root, "home"))
+        check("Claude: снимок с машины едет как есть", ans.get("claude") == snap)
+        with open(os.path.join(root, "home", ".cache", "climits", "claude-usage.json"), "w") as fh:
+            fh.write("{битый")
+        ans = run(root, home=os.path.join(root, "home"))
+        check("Claude: битый снимок - пусто, остальное на месте", ans.get("claude") is None and "windows" in ans)
 
     print("\nпроверок питона: %d, провалов: %d" % (checks, failures))
     return 0 if failures == 0 else 1

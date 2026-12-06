@@ -99,6 +99,44 @@ enum SSHConfig {
     }
 }
 
+// Снимок лимитов Claude с удалённой машины (1.24.0). Антон 06.12.2026: «для
+// клода тоже с сервера пусть будет подтягиваться» - на маке вход в Claude
+// приходится повторять, а на моно Claude работает всегда.
+struct ClaudeSnapshot {
+    let at: Date
+    let body: String
+
+    static func from(_ any: Any?) -> ClaudeSnapshot? {
+        guard let o = any as? [String: Any], let t = jsonNumber(o["at"]),
+              let b = o["body"] as? [String: Any],
+              let d = try? JSONSerialization.data(withJSONObject: b),
+              let s = String(data: d, encoding: .utf8) else { return nil }
+        return ClaudeSnapshot(at: Date(timeIntervalSince1970: t > 1e11 ? t / 1000 : t), body: s)
+    }
+}
+
+// Откуда брать лимиты Claude. Снимок с машины свежий - он, и на маке ни
+// связки ключей, ни запроса к Anthropic. Нет снимка или он старше 15 минут
+// (таймер на машине раз в пять, значит машина молчит) - мак спрашивает сам,
+// как до 1.24.0: потеря ssh не должна гасить индикатор целиком.
+enum ClaudeSource {
+    static let hold: TimeInterval = 15 * 60
+
+    static func usable(_ s: ClaudeSnapshot?, now: Date = Date()) -> Usage? {
+        guard let s = s, now.timeIntervalSince(s.at) < hold, s.at <= now.addingTimeInterval(300) else { return nil }
+        return UsageParser.parse(body: s.body, fetchedAt: min(s.at, now), isStale: false)
+    }
+
+    static func fresh(_ u: Usage?, now: Date = Date()) -> Bool {
+        guard let u = u else { return false }
+        return now.timeIntervalSince(u.fetchedAt) < hold
+    }
+
+    static func freshest(_ list: [(label: String, snap: ClaudeSnapshot)]) -> (label: String, snap: ClaudeSnapshot)? {
+        return list.max(by: { $0.snap.at < $1.snap.at })
+    }
+}
+
 enum RemoteScan {
 
     enum Failure: Error {
@@ -133,6 +171,8 @@ enum RemoteScan {
         // Лимиты Codex той машины (1.24.0) - последний снимок из журнала.
         // Нет Codex или скрипт старый - nil, остальное от этого не зависит.
         var codex: CodexUsageParser.Answer? = nil
+        // Лимиты Claude той машины (1.24.0) - снимок ответа API с его временем.
+        var claude: ClaudeSnapshot? = nil
     }
 
     // Довод для удалённого шелла.
@@ -383,7 +423,8 @@ enum RemoteScan {
         }
         return .success(Answer(windows: out, sessions: Sessions.sorted(live),
                                memory: mem, projects: projects,
-                               codex: CodexUsageParser.remote(root["codex"])))
+                               codex: CodexUsageParser.remote(root["codex"]),
+                               claude: ClaudeSnapshot.from(root["claude"])))
     }
 
     // --- то, что выполняется на той стороне ----------------------------------
@@ -1056,6 +1097,32 @@ try:
 except Exception:
     codex = None
 
+
+# Лимиты Claude этой машины (1.24.0) - готовый снимок ответа /api/oauth/usage.
+# Сам скрипт в Anthropic не ходит и ключ не читает: снимок кладёт тот, кто на
+# этой машине и так спрашивает лимиты (у Антона - таймер харнеса раз в 5
+# минут через VPN моно). Формат: {"at": секунды эпохи, "body": сырой ответ}.
+# Нет файла - nil, мак спросит лимиты сам, как раньше.
+def claude_snapshot():
+    path = os.path.expanduser("~/.cache/climits/claude-usage.json")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            d = json.load(fh)
+    except Exception:
+        return None
+    if not isinstance(d, dict) or not isinstance(d.get("body"), dict):
+        return None
+    at = d.get("at")
+    if not isinstance(at, (int, float)):
+        return None
+    return {"at": at, "body": d["body"]}
+
+
+try:
+    claude = claude_snapshot()
+except Exception:
+    claude = None
+
 print(json.dumps({
     "windows": out,
     "sessions": sessions,
@@ -1066,6 +1133,7 @@ print(json.dumps({
                         for f, v in fams.items()}
                  for name, fams in projects.items()},
     "codex": codex,
+    "claude": claude,
 }))
 """#
 }

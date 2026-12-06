@@ -6,6 +6,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var timer: Timer?
     private var usage: Usage?
+    // Лимиты Claude с машины (1.24.0): последний годный снимок и её ярлык.
+    // claudeSource - откуда цифры на экране сейчас: nil - запрос этого мака.
+    private var claudeRemote: (label: String, usage: Usage)?
+    private var claudeSource: String?
+    // Время последнего замера, записанного в историю: один и тот же снимок
+    // приезжает с каждым обходом, а дубль замера исказил бы темп.
+    private var lastRecordedAt: Date?
     private var lastError: String?
     // Последняя ошибка лечится входом в Claude Code (1.23.0): тогда вверху
     // меню красная строка и кнопки «Войти в терминале» / «Скопировать
@@ -177,17 +184,26 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         ServiceStatusFetch.claude.refreshIfDue { [weak self] in self?.updateTitle() }
         // Второй провайдер - независимо от первого: упавший Claude не
         // должен останавливать Codex и наоборот.
+        // Обход машин везёт снимки Claude и Codex (1.24.0), поэтому идёт
+        // и без ответа Claude, и до первого ответа вовсе: иначе мак без
+        // входа так и не узнал бы цифр с машины. Порог в две минуты внутри
+        // обхода не даст частить.
+        if !Prefs.remoteTargets().isEmpty { rescanTranscripts(for: usage) }
         if Prefs.codexEnabled {
-            // Снимок Codex с машин едет обходом машин, и обход должен идти
-            // и тогда, когда Claude не ответил: провайдеры независимы. Порог
-            // в две минуты внутри обхода не даст частить.
-            if let u = usage, !Prefs.remoteTargets().isEmpty { rescanTranscripts(for: u) }
             CodexAPI.status.refreshIfDue { }
             CodexAPI.shared.refreshIfDue(ttl: ttl, force: force) { [weak self] in
                 let c = CodexAPI.shared
                 if c.lastError == nil, let u = c.usage { Notifier.check(u) }
                 self?.updateTitle()
             }
+        }
+        // Снимок Claude с машины свежий - берём его, а связку ключей и
+        // Anthropic с мака не трогаем вовсе. Устарел - спрашиваем сами.
+        if let r = claudeRemote, ClaudeSource.fresh(r.usage) {
+            applyClaude(r.usage, source: r.label)
+            refreshLocalSessions()
+            updateTitle()
+            return
         }
         if inFlight { return }
         inFlight = true
@@ -196,20 +212,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             self.inFlight = false
             switch result {
             case .success(let u):
-                self.usage = u
-                self.lastError = nil
-                self.needsLogin = false
-                self.stopLoginWatch()
-                self.localEstimate = nil
-                // Замер процентов кладём ВСЕГДА, даже когда история выключена:
-                // включить её и увидеть пустоту - значит ждать ещё час, пока
-                // накопится наклон. Файл от этого прирастает парой сотен байт
-                // в час, и это дешевле, чем час без ответа.
-                History.record(u.buckets.map {
-                    PctSample(at: u.fetchedAt, key: $0.key, pct: $0.pct)
-                })
-                Notifier.check(u)
-                self.rescanTranscripts(for: u)
+                self.applyClaude(u, source: nil)
             case .failure(let e):
                 // Прежние цифры не выбрасываем: если сеть моргнула, честнее
                 // оставить их на экране и приписать причину в меню.
@@ -222,6 +225,29 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             self.refreshLocalSessions()
             self.updateTitle()
         }
+    }
+
+    // Ответ Claude - свой или снимок с машины - применяется одним путём.
+    private func applyClaude(_ u: Usage, source: String?) {
+        usage = u
+        claudeSource = source
+        lastError = nil
+        needsLogin = false
+        stopLoginWatch()
+        localEstimate = nil
+        // Замер процентов кладём ВСЕГДА, даже когда история выключена:
+        // включить её и увидеть пустоту - значит ждать ещё час, пока
+        // накопится наклон. Файл от этого прирастает парой сотен байт
+        // в час, и это дешевле, чем час без ответа. Один и тот же снимок
+        // с машины - один замер.
+        if lastRecordedAt != u.fetchedAt {
+            lastRecordedAt = u.fetchedAt
+            History.record(u.buckets.map {
+                PctSample(at: u.fetchedAt, key: $0.key, pct: $0.pct)
+            })
+        }
+        Notifier.check(u)
+        rescanTranscripts(for: u)
     }
 
     // Свои сессии - десяток файлов по полкилобайта в ~/.claude/sessions.
@@ -259,18 +285,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     // куда чаще. Замер на живой машине: 61 МБ и 222 файла за один проход.
     private static let rescanGap: TimeInterval = 120
 
-    private func rescanTranscripts(for u: Usage, force: Bool = false) {
+    private func rescanTranscripts(for u: Usage?, force: Bool = false) {
         // Codex с машин (1.24.0) едет тем же обходом - без него при
         // выключенных деньгах раздел Codex так и стоял бы пустым.
-        guard Prefs.showMoney || Prefs.showTokens || Prefs.showHistory || Prefs.codexEnabled else { return }
+        guard Prefs.showMoney || Prefs.showTokens || Prefs.showHistory || Prefs.codexEnabled
+                || !Prefs.remoteTargets().isEmpty else { return }
         if scanning { return }
         if !force, let last = lastScan, Date().timeIntervalSince(last) < MenuBarController.rescanGap {
             return
         }
-        sessionKey = u.session?.key ?? "five_hour"
-        let sessionStart = u.session.map { Money.windowStart(for: $0, isSession: true) }
+        sessionKey = u?.session?.key ?? "five_hour"
+        let sessionStart = u?.session.map { Money.windowStart(for: $0, isSession: true) }
             ?? Date().addingTimeInterval(-5 * 3600)
-        let weeklyStart = u.bucket("seven_day").map { Money.windowStart(for: $0, isSession: false) }
+        let weeklyStart = u?.bucket("seven_day").map { Money.windowStart(for: $0, isSession: false) }
             ?? Date().addingTimeInterval(-7 * 86400)
 
         // Суточные границы и последний час идут тем же проходом по файлам:
@@ -324,6 +351,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             var remoteSessions: [AgentSession] = []
             var remoteMemory: [String: MachineMemory] = [:]
             var codexSnaps: [(label: String, answer: CodexUsageParser.Answer)] = []
+            var claudeSnaps: [(label: String, snap: ClaudeSnapshot)] = []
             for t in targets {
                 switch answers[t.host] {
                 case .success(let r) where r.windows.count == w.count:
@@ -342,6 +370,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                     }
                     if !r.memory.isEmpty { remoteMemory[shown] = r.memory }
                     if let c = r.codex { codexSnaps.append((label: shown, answer: c)) }
+                    if let c = r.claude { claudeSnaps.append((label: shown, snap: c)) }
                     // Проекты с той машины кладутся в ту же корзину, что и
                     // свои: один проект, над которым работают с двух машин,
                     // должен дать одну строку с общей суммой, а не две.
@@ -366,6 +395,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 self.remoteSessions = remoteSessions
                 self.remoteMemory = remoteMemory
                 CodexAPI.shared.remoteScanned = true
+                // Claude с машин (1.24.0): самый свежий годный снимок. Новее
+                // того, что на экране, - сразу на экран; иначе он ждёт
+                // следующего опроса и заменит запрос с мака.
+                if let best = ClaudeSource.freshest(claudeSnaps),
+                   let cu = ClaudeSource.usable(best.snap) {
+                    self.claudeRemote = (label: best.label, usage: cu)
+                    if self.usage == nil || cu.fetchedAt > (self.usage?.fetchedAt ?? .distantPast)
+                        || self.lastError != nil {
+                        self.applyClaude(cu, source: best.label)
+                    }
+                }
                 // Codex с машин (1.24.0): самый свежий снимок из всех.
                 if Prefs.codexEnabled, let best = CodexUsageParser.freshest(codexSnaps) {
                     CodexAPI.shared.acceptRemote(best.answer, from: best.label)
@@ -837,9 +877,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             return HeaderCard(title: "Claude", right: plan, sub: sub, subAlarm: true)
         }
         let age = Date().timeIntervalSince(u.fetchedAt)
-        let sub = age < 60 ? L("обновлено только что", "updated just now")
+        var sub = age < 60 ? L("обновлено только что", "updated just now")
                            : L("обновлено \(Fmt.ago(u.fetchedAt)) назад",
                                "updated \(Fmt.ago(u.fetchedAt)) ago")
+        // С машины - так и подписано: «mono · обновлено 2 мин назад».
+        if let src = claudeSource { sub = src + " \u{00B7} " + sub }
         return HeaderCard(title: "Claude", right: plan, sub: sub, subAlarm: false)
     }
 
@@ -1510,6 +1552,13 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         """
         usage = UsageParser.parse(body: body, fetchedAt: Date(), isStale: false)
         lastError = nil
+        // Настоящий опрос при запуске в CI успевает упасть на связке ключей
+        // и зажечь «нет входа» - в кадры без входа он протекал (светлый и
+        // тёмный, ревью 06.12.2026). Вход в кадр ставит только свой кадр.
+        needsLogin = false
+        stopLoginWatch()
+        // Claude с машины (1.24.0) - подпись в шапке, как у Антона.
+        claudeSource = "mono"
         // Сбой у Anthropic - тоже в кадр: строка наверху меню и точка на
         // кольце существуют только на настоящем macOS. Имя длинное
         // нарочно - проверяется обрезка, а не короткий случай.
@@ -1542,6 +1591,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             }
             lastError = UsageError.auth(401).errorDescription
             needsLogin = true
+            claudeSource = nil
             ServiceStatusFetch.claude.injectForShot(ServiceStatus(
                 level: 1, indicator: "minor", description: "Partially Degraded Service",
                 incidents: ["Claude unable to join meetings"], components: ["claude.ai"],
