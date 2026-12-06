@@ -2278,6 +2278,20 @@ let rxPick = CodexUsageParser.freshest([(label: "vps7", answer: rx!),
 check("Codex с машин: берётся самый свежий снимок", rxPick?.label, "mono")
 check("Codex с машин: пусто - ничего", CodexUsageParser.freshest([]) == nil)
 
+// Источник Codex: есть машины - только с них, к chatgpt.com с мака ни шагу.
+check("Codex: машин нет - свой запрос",
+      CodexSource.next(hasTargets: false, scanned: true, hasSnapshot: false, fresh: false) == .askAPI)
+check("Codex: машины есть, обход ещё идёт - ждём, без тревоги",
+      CodexSource.next(hasTargets: true, scanned: false, hasSnapshot: false, fresh: false) == .keep)
+check("Codex: снимок свежий - ничего не делаем",
+      CodexSource.next(hasTargets: true, scanned: true, hasSnapshot: true, fresh: true) == .keep)
+check("Codex: машина замолчала - причина, а не запрос с мака",
+      CodexSource.next(hasTargets: true, scanned: true, hasSnapshot: true, fresh: false)
+        == .say(L("машина с Codex давно не отвечала", "the Codex machine has not answered for a while")))
+check("Codex: на машинах нет Codex - так и сказано, запроса с мака нет",
+      CodexSource.next(hasTargets: true, scanned: true, hasSnapshot: false, fresh: false)
+        == .say(L("Codex не найден на машинах из списка", "Codex not found on the listed machines")))
+
 // Строка трея: куски Codex к любой строке.
 check("Codex в трее: стопка - окно к окну, неделя к неделе",
       Prefs.withCodex("{5h}{br}{7d}", on: true), "{5h} \u{00B7} {cx}{br}{7d} \u{00B7} {cx7d}")

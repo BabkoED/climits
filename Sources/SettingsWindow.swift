@@ -432,8 +432,8 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
             check("showSessions", L("Кто работает и кто ждёт", "Who is working and who waits"), Prefs.showSessions),
             check("watchLoops", L("Ловить кручение на месте", "Catch sessions looping"), Prefs.watchLoops),
             activity, chats,
-            check("codexEnabled", L("Codex: лимиты, если он стоит здесь или на машине из списка",
-                                    "Codex: limits, if installed here or on a listed machine"), Prefs.codexEnabled),
+            check("codexEnabled", L("Codex: лимиты с машин из списка (нет списка - с этой)",
+                                    "Codex: limits from listed machines (none listed - from this one)"), Prefs.codexEnabled),
             check("codexInBar", L("Codex и в строке меню: «Cx 52%»", "Codex in the menu bar too: «Cx 52%»"),
                   Prefs.codexInBar),
         ])

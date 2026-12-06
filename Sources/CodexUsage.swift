@@ -57,6 +57,28 @@ enum CodexAuth {
     }
 }
 
+// Откуда брать цифры Codex (1.24.0). Антон 06.12.2026: «У меня есть кодекс
+// на маке установлен. Если можно настроить так, чтобы climits узнавали
+// данные из моно, а не из мака, будет удобнее». Поэтому: есть машины в
+// списке - Codex ТОЛЬКО с них, свой вход на маке не читается и к
+// chatgpt.com с мака запрос не идёт вовсе (OpenAI у него - через VPN моно).
+// Свой запрос остаётся тем, у кого удалённых машин нет.
+enum CodexSource {
+    enum Step: Equatable {
+        case keep            // цифры с машины свежие или обход ещё идёт - ничего не делать
+        case say(String)     // сказать причину, цифры (если были) держать
+        case askAPI          // машин нет - свой запрос по входу этой машины
+    }
+
+    static func next(hasTargets: Bool, scanned: Bool, hasSnapshot: Bool, fresh: Bool) -> Step {
+        guard hasTargets else { return .askAPI }
+        if fresh || !scanned { return .keep }
+        return .say(hasSnapshot
+            ? L("машина с Codex давно не отвечала", "the Codex machine has not answered for a while")
+            : L("Codex не найден на машинах из списка", "Codex not found on the listed machines"))
+    }
+}
+
 enum CodexUsageParser {
     // Имя окна по его длине: «5 часов», «неделя». Длину говорит ответ, и
     // сочинять имя по ключу («primary») значило бы показать слово API.

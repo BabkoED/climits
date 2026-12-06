@@ -69,22 +69,23 @@ final class CodexAPI {
         guard Prefs.codexEnabled, !inFlight else { return }
         if let b = backoffUntil, Date() < b { return }
         if !force, let t = lastTry, Date().timeIntervalSince(t) < ttl { return }
-        if remoteFresh { return }
+        switch CodexSource.next(hasTargets: !Prefs.remoteTargets().isEmpty, scanned: remoteScanned,
+                                hasSnapshot: source != nil, fresh: remoteFresh) {
+        case .keep:
+            return
+        case .say(let why):
+            lastTry = Date()
+            lastError = why
+            done()
+            return
+        case .askAPI:
+            break
+        }
         lastTry = Date()
 
         guard let data = try? Data(contentsOf: CodexAuth.path()),
               let tok = CodexAuth.parse(data) else {
-            if !remoteScanned && !Prefs.remoteTargets().isEmpty {
-                lastError = nil
-                done()
-                return
-            }
-            // Снимок с машины был, но давно не приезжал: цифры держим, а
-            // причину говорим про машины, а не про вход на этой.
-            lastError = source != nil
-                ? L("машина с Codex давно не отвечала", "the Codex machine has not answered for a while")
-                : L("Codex не найден: ни входа здесь, ни журналов на машинах из настроек",
-                    "Codex not found: no login here and no logs on the configured machines")
+            lastError = L("нет входа в Codex - запусти codex и войди", "not logged in to Codex - run codex")
             done()
             return
         }
