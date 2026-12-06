@@ -178,6 +178,10 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         // Второй провайдер - независимо от первого: упавший Claude не
         // должен останавливать Codex и наоборот.
         if Prefs.codexEnabled {
+            // Снимок Codex с машин едет обходом машин, и обход должен идти
+            // и тогда, когда Claude не ответил: провайдеры независимы. Порог
+            // в две минуты внутри обхода не даст частить.
+            if let u = usage, !Prefs.remoteTargets().isEmpty { rescanTranscripts(for: u) }
             CodexAPI.status.refreshIfDue { }
             CodexAPI.shared.refreshIfDue(ttl: ttl, force: force) { [weak self] in
                 let c = CodexAPI.shared
@@ -256,7 +260,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private static let rescanGap: TimeInterval = 120
 
     private func rescanTranscripts(for u: Usage, force: Bool = false) {
-        guard Prefs.showMoney || Prefs.showTokens || Prefs.showHistory else { return }
+        // Codex с машин (1.24.0) едет тем же обходом - без него при
+        // выключенных деньгах раздел Codex так и стоял бы пустым.
+        guard Prefs.showMoney || Prefs.showTokens || Prefs.showHistory || Prefs.codexEnabled else { return }
         if scanning { return }
         if !force, let last = lastScan, Date().timeIntervalSince(last) < MenuBarController.rescanGap {
             return

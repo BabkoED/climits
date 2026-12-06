@@ -1011,24 +1011,23 @@ def codex_limits():
     base = os.path.join(home, "sessions")
     if not os.path.isdir(base):
         return None
-    # Журналы разложены по датам: sessions/ГГГГ/ММ/ДД/rollout-*.jsonl.
-    # Девять последних дней: неделя лимита и запас на часовой пояс.
+    # Журналы разложены по датам: sessions/ГГГГ/ММ/ДД/rollout-*.jsonl, но
+    # папка - дата НАЧАЛА разговора: продолженный старый разговор пишет в
+    # свой старый файл. Поэтому обходим всё дерево и отбираем по времени
+    # правки - это тысячи stat, миллисекунды. Старше девяти дней - мимо:
+    # неделя лимита и запас.
     files = []
-    today = datetime.date.today()
-    for d in range(9):
-        day = today - datetime.timedelta(days=d)
-        folder = os.path.join(base, "%04d" % day.year, "%02d" % day.month, "%02d" % day.day)
-        try:
-            names = os.listdir(folder)
-        except OSError:
-            continue
+    edge = datetime.datetime.now().timestamp() - 9 * 86400
+    for folder, _dirs, names in os.walk(base):
         for n in names:
             if n.startswith("rollout-") and n.endswith(".jsonl"):
                 fp = os.path.join(folder, n)
                 try:
-                    files.append((os.path.getmtime(fp), fp))
+                    mt = os.path.getmtime(fp)
                 except OSError:
-                    pass
+                    continue
+                if mt >= edge:
+                    files.append((mt, fp))
     files.sort(reverse=True)
     best = None
     # Самый свежий файл может ещё не дойти до первого хода - смотрим

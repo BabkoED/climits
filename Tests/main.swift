@@ -2286,7 +2286,12 @@ check("Codex в трее: одна неделя крупно - неделя Code
       Prefs.withCodex("{7d}{sub}{7d.left}", on: true), "{7d}{sub}{7d.left} \u{00B7} {cx7d}")
 check("Codex в трее: выключено - строка как была", Prefs.withCodex("{5h}{br}{7d}", on: false), "{5h}{br}{7d}")
 check("Codex в трее: свой формат с {cx} не трогаем", Prefs.withCodex("{cx} {5h}", on: true), "{cx} {5h}")
-BarTitle.codex = rx?.usage
+// Сбросы трея - в далёком будущем: cxPct сверяет их с настоящими часами,
+// и снимок с близким сбросом через несколько часов давал бы «Cx 0%».
+var rxFar = rxObj
+rxFar["primary"] = ["used_percent": 52.0, "window_minutes": 300, "resets_at": 4000000000]
+rxFar["secondary"] = ["used_percent": 54.0, "window_minutes": 10080, "resets_at": 4000500000]
+BarTitle.codex = CodexUsageParser.remote(rxFar)?.usage
 let cxLines = BarTitle.lines("{5h} \u{00B7} {cx}{br}{7d} \u{00B7} {cx7d}", usage: a, stale: false)
 check("Codex в трее: «Cx 52%» в первой строке", cxLines.first?.hasSuffix("Cx 52%") ?? false)
 check("Codex в трее: «Cx 54%» во второй", cxLines.last?.hasSuffix("Cx 54%") ?? false)

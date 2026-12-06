@@ -190,6 +190,19 @@ def main():
         check("Codex: тариф", cx.get("plan") == "team")
         check("Codex: время хода, а не опроса", abs(cx.get("at", 0) - (now - 100)) < 5)
 
+        # Продолженный старый разговор: папка давняя, правка свежая.
+        old_day = os.path.join(root, "codex", "sessions", "2020", "01", "01")
+        os.makedirs(old_day)
+        cont = os.path.join(old_day, "rollout-old.jsonl")
+        write_jsonl(cont, [tc(30, 44.0)])
+        os.utime(cont, (now - 30, now - 30))
+        cx = run(root).get("codex") or {}
+        check("Codex: продолженный разговор в старой папке найден", (cx.get("primary") or {}).get("used_percent") == 44.0)
+        # Тот же файл без правки за 20 дней - уже не в счёт.
+        os.utime(cont, (now - 20 * 86400, now - 20 * 86400))
+        cx = run(root).get("codex") or {}
+        check("Codex: журнал старше 9 дней не в счёт", (cx.get("primary") or {}).get("used_percent") == 30.0)
+
         # Свежий файл без единого хода - берётся прошлый.
         write_jsonl(newer, [{"type": "session_meta", "payload": {}}])
         os.utime(newer, None)
