@@ -130,6 +130,9 @@ enum RemoteScan {
         // у мака нет вовсе. Мак отличает одно от другого по ведущей косой
         // черте и второй раз имя искать не идёт.
         var projects: [String: WindowUsage] = [:]
+        // Лимиты Codex той машины (1.24.0) - последний снимок из журнала.
+        // Нет Codex или скрипт старый - nil, остальное от этого не зависит.
+        var codex: CodexUsageParser.Answer? = nil
     }
 
     // Довод для удалённого шелла.
@@ -379,7 +382,8 @@ enum RemoteScan {
             }
         }
         return .success(Answer(windows: out, sessions: Sessions.sorted(live),
-                               memory: mem, projects: projects))
+                               memory: mem, projects: projects,
+                               codex: CodexUsageParser.remote(root["codex"])))
     }
 
     // --- то, что выполняется на той стороне ----------------------------------
@@ -948,6 +952,111 @@ try:
 except Exception:
     pass
 
+# Лимиты Codex (OpenAI) этой машины - последний снимок из его же журналов.
+#
+# ЗАЧЕМ. Антон работает в Codex на моно (приложение заходит туда по ssh), и
+# на маке нет ни входа, ни журналов: раздел Codex там пустовал. Сам Codex
+# после каждого хода пишет в журнал разговора событие token_count с
+# rate_limits - теми же процентами окна и недели, что показывает /status.
+# Их и везём, тем же заходом ssh.
+#
+# ЧЕГО НЕ ТРОГАЕМ. auth.json и любые ключи: токен не нужен, сеть к OpenAI
+# тоже. Это снимок на момент последнего хода - время хода уезжает рядом,
+# и мак подписывает цифры им.
+def codex_tail(path):
+    try:
+        size = os.path.getsize(path)
+        with open(path, "rb") as fh:
+            # Хвоста хватает: событие пишется после каждого хода, а
+            # разговор в десятки мегабайт обходить целиком - это таймаут.
+            fh.seek(max(0, size - 4 * 1024 * 1024))
+            lines = fh.read().splitlines()
+    except Exception:
+        return None
+    for raw in reversed(lines):
+        if b'"rate_limits"' not in raw or b'"token_count"' not in raw:
+            continue
+        try:
+            rec = json.loads(raw)
+        except Exception:
+            continue
+        p = rec.get("payload") or {}
+        rl = p.get("rate_limits") if isinstance(p, dict) else None
+        if p.get("type") != "token_count" or not isinstance(rl, dict):
+            continue
+        # Отдельные лимиты моделей приходят со своим limit_id - общий
+        # лимит Codex отличается от них именем «codex» или его отсутствием.
+        if rl.get("limit_id") not in (None, "codex"):
+            continue
+        if not isinstance(rl.get("primary"), dict) and not isinstance(rl.get("secondary"), dict):
+            continue
+        at = None
+        ts = rec.get("timestamp")
+        if isinstance(ts, str):
+            try:
+                at = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+            except Exception:
+                at = None
+        if at is None:
+            try:
+                at = os.path.getmtime(path)
+            except Exception:
+                return None
+        return at, rl
+    return None
+
+
+def codex_limits():
+    home = os.environ.get("CODEX_HOME") or os.path.expanduser("~/.codex")
+    base = os.path.join(home, "sessions")
+    if not os.path.isdir(base):
+        return None
+    # Журналы разложены по датам: sessions/ГГГГ/ММ/ДД/rollout-*.jsonl.
+    # Девять последних дней: неделя лимита и запас на часовой пояс.
+    files = []
+    today = datetime.date.today()
+    for d in range(9):
+        day = today - datetime.timedelta(days=d)
+        folder = os.path.join(base, "%04d" % day.year, "%02d" % day.month, "%02d" % day.day)
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for n in names:
+            if n.startswith("rollout-") and n.endswith(".jsonl"):
+                fp = os.path.join(folder, n)
+                try:
+                    files.append((os.path.getmtime(fp), fp))
+                except OSError:
+                    pass
+    files.sort(reverse=True)
+    best = None
+    # Самый свежий файл может ещё не дойти до первого хода - смотрим
+    # несколько, пока файл не старше уже найденного снимка.
+    for mt, fp in files[:8]:
+        if best is not None and mt < best[0]:
+            break
+        hit = codex_tail(fp)
+        if hit is not None and (best is None or hit[0] > best[0]):
+            best = hit
+    if best is None:
+        return None
+    at, rl = best
+    out_rl = {"at": at, "plan": rl.get("plan_type")}
+    for k in ("primary", "secondary"):
+        w = rl.get(k)
+        if isinstance(w, dict):
+            out_rl[k] = {"used_percent": w.get("used_percent"),
+                         "window_minutes": w.get("window_minutes"),
+                         "resets_at": w.get("resets_at")}
+    return out_rl
+
+
+try:
+    codex = codex_limits()
+except Exception:
+    codex = None
+
 print(json.dumps({
     "windows": out,
     "sessions": sessions,
@@ -957,6 +1066,7 @@ print(json.dumps({
                             "cache_write_1h": v[5]}
                         for f, v in fams.items()}
                  for name, fams in projects.items()},
+    "codex": codex,
 }))
 """#
 }

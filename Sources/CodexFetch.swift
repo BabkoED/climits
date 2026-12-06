@@ -19,6 +19,31 @@ final class CodexAPI {
     // Пауза после 429 - растёт, как у Claude: эндпоинт чужой и защищается.
     private var backoffUntil: Date?
     private var strikes = 0
+    // Откуда цифры (1.24.0): nil - свой запрос к chatgpt.com, иначе ярлык
+    // машины, с которой снимок приехал по ssh. Пока снимок свежий, свой
+    // запрос не идёт вовсе: у Антона Codex живёт на моно, на маке входа
+    // нет, и запрос с мака дал бы только «нет входа» поверх живых цифр.
+    // Да и OpenAI у него ходит только через VPN моно (04.12.2026).
+    private(set) var source: String?
+    private var remoteAt: Date?
+    static let remoteHold: TimeInterval = 30 * 60
+
+    func acceptRemote(_ a: CodexUsageParser.Answer, from label: String) {
+        usage = a.usage
+        plan = a.plan ?? plan
+        lastError = nil
+        source = label
+        remoteAt = Date()
+    }
+
+    // Первый обход машин ещё не закончился: «Codex не найден» в эту
+    // минуту после запуска было бы ложной тревогой.
+    var remoteScanned = false
+
+    var remoteFresh: Bool {
+        guard let t = remoteAt else { return false }
+        return Date().timeIntervalSince(t) < CodexAPI.remoteHold
+    }
 
     static let url = "https://chatgpt.com/backend-api/wham/usage"
     // Только то, чем пользуется Codex: Codex Web, Codex API, CLI, VS Code
@@ -43,11 +68,22 @@ final class CodexAPI {
         guard Prefs.codexEnabled, !inFlight else { return }
         if let b = backoffUntil, Date() < b { return }
         if !force, let t = lastTry, Date().timeIntervalSince(t) < ttl { return }
+        if remoteFresh { return }
         lastTry = Date()
 
         guard let data = try? Data(contentsOf: CodexAuth.path()),
               let tok = CodexAuth.parse(data) else {
-            lastError = L("нет входа в Codex - запусти codex и войди", "not logged in to Codex - run codex")
+            if !remoteScanned && !Prefs.remoteTargets().isEmpty {
+                lastError = nil
+                done()
+                return
+            }
+            // Снимок с машины был, но давно не приезжал: цифры держим, а
+            // причину говорим про машины, а не про вход на этой.
+            lastError = source != nil
+                ? L("машина с Codex давно не отвечала", "the Codex machine has not answered for a while")
+                : L("Codex не найден: ни входа здесь, ни журналов на машинах из настроек",
+                    "Codex not found: no login here and no logs on the configured machines")
             done()
             return
         }
@@ -68,6 +104,7 @@ final class CodexAPI {
                 self.inFlight = false
                 switch code {
                 case 200 where parsed != nil:
+                    self.source = nil
                     self.usage = parsed!.usage
                     self.plan = parsed!.plan
                     self.lastError = nil

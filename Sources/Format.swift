@@ -337,6 +337,10 @@ enum BarTitle {
         ("{extra.pct}",  L("сверх лимита, процент", "extra usage percent")),
         ("{money}",      L("во сколько обошлось окно", "what this window cost")),
         ("{sessions}",   L("кто работает и кто ждёт меня", "who is working and who waits")),
+        ("{cx}",         L("Codex: окно, «Cx 52%»", "Codex: window, «Cx 52%»")),
+        ("{cx.left}",    L("Codex: до сброса окна", "Codex: time left in window")),
+        ("{cx7d}",       L("Codex: неделя, «Cx 54%»", "Codex: week, «Cx 54%»")),
+        ("{cx7d.left}",  L("Codex: до конца недели", "Codex: time left this week")),
         ("{br}",         L("перенос: дальше - вторая строка", "line break: the rest goes below")),
         ("{sub}",        L("перенос мельче: сверху крупно, дальше мелко", "small break: big on top, the rest small below")),
     ]
@@ -345,6 +349,12 @@ enum BarTitle {
     // (1.22.1, одно окно: процент над временем). Режется как {br}, а рисует
     // разницу трей.
     static let subBreak = "{sub}"
+
+    // Лимиты Codex для макросов {cx} (1.24.0). Ставит трей перед отрисовкой:
+    // у Codex свой ответ, и тащить его доводом через все вызовы lines()
+    // значило бы менять каждый из них ради одного провайдера. nil - Codex
+    // выключен или цифр нет, и куски схлопываются вместе с разделителем.
+    static var codex: Usage? = nil
     static func isTitled(_ template: String) -> Bool { return template.contains(subBreak) }
 
     // Перенос строки в шаблоне. Макросом, а не «\n»: поле шаблона в окне
@@ -479,6 +489,24 @@ enum BarTitle {
         // а в отчёте рядом уже есть подпись словами.
         put("{money}", money.map { $0.spent > 0 ? $0.spentMarked : "" } ?? "")
         put("{tokens}", tokens.map { $0.isEmpty ? "" : $0.text } ?? "")
+
+        // Codex: окно, сброс которого уже прошёл, - ноль. Снимок держится
+        // до следующего обхода машин, а «Cx 97%» после сброса пугало бы зря.
+        func cxPct(_ b: Bucket?, now: Date = Date()) -> String {
+            guard let b = b else { return "" }
+            let reset = b.resetsAt.map { $0 <= now } ?? false
+            return "Cx \(reset ? 0 : b.pct)%"
+        }
+        func cxLeft(_ b: Bucket?) -> String {
+            guard let r = b?.resetsAt, r > Date() else { return "" }
+            return Fmt.left(r)
+        }
+        let cxWin = codex?.bucket("codex_primary")
+        let cxWeek = codex?.bucket("codex_secondary")
+        put("{cx.left}", cxLeft(cxWin))
+        put("{cx7d.left}", cxLeft(cxWeek))
+        put("{cx7d}", cxPct(cxWeek))
+        put("{cx}", cxPct(cxWin))
 
         let e = usage.extra
         put("{extra}", (e.enabled && e.usedMinor != nil) ? e.usedText : "")

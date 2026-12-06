@@ -17,8 +17,9 @@ import Foundation
 // Эндпоинт не документирован - ровно как у Claude. Поэтому разбор
 // терпимый: одно переименованное поле гасит один лимит, а не весь показ.
 //
-// ЧЕГО НЕТ. Живой проверки: Codex у Антона не стоит, и разбор сверен
-// только с формой ответа из тестов CodexBar. Новые версии Codex умеют
+// ЧЕГО НЕТ. Живой проверки этого запроса: разбор сверен только с формой
+// ответа из тестов CodexBar. У Антона Codex живёт на моно, и его цифры
+// с 1.24.0 едут снимком из журнала по ssh - см. remote() ниже. Новые версии Codex умеют
 // держать вход в связке ключей вместо файла - такой вход здесь не виден,
 // раздел просто не появится.
 enum CodexAuth {
@@ -114,6 +115,57 @@ enum CodexUsageParser {
 
     static func parse(_ data: Data, at now: Date = Date()) -> Answer? {
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        return parse(root: root, body: String(data: data, encoding: .utf8) ?? "", at: now)
+    }
+
+    // Снимок с удалённой машины (1.24.0): последний token_count из журнала
+    // Codex, его привозит RemoteScan. Форма своя - window_minutes и
+    // resets_at, - поэтому перекладывается в форму wham/usage и идёт тем же
+    // разбором: имена окон, ключи codex_primary/secondary, темп и
+    // уведомления остаются общими.
+    //
+    // Время данных - время ХОДА Codex, а не опроса: между ходами цифры не
+    // меняются, и «обновлено только что» про снимок трёхчасовой давности
+    // было бы неправдой.
+    //
+    // Окно, чей сброс уже прошёл, показывается нулём: старые 47% после
+    // сброса - неправда, а новый ход принёс бы новый снимок.
+    static func remote(_ any: Any?, now: Date = Date()) -> Answer? {
+        guard let obj = any as? [String: Any],
+              let at = jsonNumber(obj["at"]) else { return nil }
+        var rl: [String: Any] = [:]
+        for (src, dst) in [("primary", "primary_window"), ("secondary", "secondary_window")] {
+            guard let w = obj[src] as? [String: Any], let pct = jsonNumber(w["used_percent"]) else { continue }
+            var out: [String: Any] = ["used_percent": pct]
+            if let m = jsonNumber(w["window_minutes"]) { out["limit_window_seconds"] = m * 60 }
+            if let r = jsonNumber(w["resets_at"]) {
+                let t = r > 1e11 ? r / 1000 : r
+                if t <= now.timeIntervalSince1970 {
+                    out["used_percent"] = 0
+                } else {
+                    out["reset_at"] = t
+                }
+            }
+            rl[dst] = out
+        }
+        guard !rl.isEmpty else { return nil }
+        var root: [String: Any] = ["rate_limit": rl]
+        if let p = obj["plan"] as? String { root["plan_type"] = p }
+        guard let a = parse(root: root, body: "", at: now) else { return nil }
+        let u = a.usage
+        let when = Date(timeIntervalSince1970: at > 1e11 ? at / 1000 : at)
+        return Answer(usage: Usage(buckets: u.buckets, extra: u.extra, fetchedAt: min(when, now),
+                                   isStale: false, rawBody: ""),
+                      plan: a.plan)
+    }
+
+    // Из нескольких машин - самый свежий снимок: лимит один на аккаунт, и
+    // два раздела Codex с разными цифрами только путали бы.
+    static func freshest(_ list: [(label: String, answer: Answer)]) -> (label: String, answer: Answer)? {
+        return list.max(by: { $0.answer.usage.fetchedAt < $1.answer.usage.fetchedAt })
+    }
+
+    static func parse(root: [String: Any], body: String, at now: Date) -> Answer? {
         var buckets: [Bucket] = []
         let rl = root["rate_limit"] as? [String: Any]
         if let b = bucket(rl?["primary_window"] as? [String: Any], key: "codex_primary",
@@ -134,7 +186,6 @@ enum CodexUsageParser {
         let plan = (root["plan_type"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let extra = Extra(enabled: false, usedMinor: nil, limitMinor: nil, exponent: 2,
                           currency: "USD", percentGiven: nil)
-        let body = String(data: data, encoding: .utf8) ?? ""
         return Answer(usage: Usage(buckets: buckets, extra: extra, fetchedAt: now,
                                    isStale: false, rawBody: body),
                       plan: plan)

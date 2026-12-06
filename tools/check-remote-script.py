@@ -76,7 +76,10 @@ def run(root):
     now = int(dt.datetime.now().timestamp())
     args = [sys.executable, "-I", "-", str(now - 3600),
             "flags:activity=0;pwin=0", os.path.join(root, "projects")]
-    out = subprocess.run(args, input=script(), capture_output=True, text=True, timeout=60)
+    # Codex - только подставной: без этого скрипт читал бы журналы Codex
+    # той машины, где идут проверки.
+    env = dict(os.environ, CODEX_HOME=os.path.join(root, "codex"))
+    out = subprocess.run(args, input=script(), capture_output=True, text=True, timeout=60, env=env)
     if out.returncode != 0:
         print(out.stderr)
     return json.loads(out.stdout)
@@ -143,6 +146,55 @@ def main():
         ans = run(root)
         s = ans["sessions"][0] if ans["sessions"] else {}
         check("одна ошибка трижды - кручение", (s.get("loop") or {}).get("count") == 3)
+
+    # Codex (1.24.0): последний снимок лимитов из журнала, без входа и сети.
+    with tempfile.TemporaryDirectory() as root:
+        os.makedirs(os.path.join(root, "projects"))
+        os.makedirs(os.path.join(root, "sessions"))
+        ans = run(root)
+        check("Codex нет - ключ пуст, остальное на месте", ans.get("codex") is None and "windows" in ans)
+
+        today = dt.date.today()
+        day = os.path.join(root, "codex", "sessions", "%04d" % today.year,
+                           "%02d" % today.month, "%02d" % today.day)
+        os.makedirs(day)
+
+        def tc(seconds_ago, primary, limit_id="codex"):
+            return {"timestamp": iso(seconds_ago), "type": "event_msg",
+                    "payload": {"type": "token_count", "info": None, "rate_limits": {
+                        "limit_id": limit_id,
+                        "primary": {"used_percent": primary, "window_minutes": 300, "resets_at": 2000000000},
+                        "secondary": {"used_percent": 9.0, "window_minutes": 10080, "resets_at": 2000500000},
+                        "plan_type": "team"}}}
+
+        older = os.path.join(day, "rollout-a.jsonl")
+        newer = os.path.join(day, "rollout-b.jsonl")
+        write_jsonl(older, [tc(600, 11.0), tc(500, 12.0)])
+        # Свежий файл: ход по модели со своим limit_id и общий до него -
+        # брать надо общий, а не модельный.
+        write_jsonl(newer, [{"type": "session_meta", "payload": {}}, tc(100, 30.0),
+                            tc(90, 77.0, limit_id="codex_spark")])
+        now = dt.datetime.now().timestamp()
+        os.utime(older, (now - 500, now - 500))
+        os.utime(newer, (now - 90, now - 90))
+        # Ключ входа рядом - скрипт его не открывает (проверяем: нечитаемый).
+        auth = os.path.join(root, "codex", "auth.json")
+        with open(auth, "w") as fh:
+            fh.write("{}")
+        os.chmod(auth, 0)
+        ans = run(root)
+        cx = ans.get("codex") or {}
+        check("Codex: снимок из свежего журнала", (cx.get("primary") or {}).get("used_percent") == 30.0)
+        check("Codex: модельный limit_id не подменяет общий", (cx.get("primary") or {}).get("used_percent") != 77.0)
+        check("Codex: неделя и длина окна", (cx.get("secondary") or {}).get("window_minutes") == 10080)
+        check("Codex: тариф", cx.get("plan") == "team")
+        check("Codex: время хода, а не опроса", abs(cx.get("at", 0) - (now - 100)) < 5)
+
+        # Свежий файл без единого хода - берётся прошлый.
+        write_jsonl(newer, [{"type": "session_meta", "payload": {}}])
+        os.utime(newer, None)
+        cx = run(root).get("codex") or {}
+        check("Codex: пустой свежий журнал - снимок из прошлого", (cx.get("primary") or {}).get("used_percent") == 12.0)
 
     print("\nпроверок питона: %d, провалов: %d" % (checks, failures))
     return 0 if failures == 0 else 1

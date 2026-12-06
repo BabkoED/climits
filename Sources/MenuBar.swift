@@ -317,6 +317,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             var errs: [String: String] = [:]
             var remoteSessions: [AgentSession] = []
             var remoteMemory: [String: MachineMemory] = [:]
+            var codexSnaps: [(label: String, answer: CodexUsageParser.Answer)] = []
             for t in targets {
                 switch answers[t.host] {
                 case .success(let r) where r.windows.count == w.count:
@@ -334,6 +335,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                         return out
                     }
                     if !r.memory.isEmpty { remoteMemory[shown] = r.memory }
+                    if let c = r.codex { codexSnaps.append((label: shown, answer: c)) }
                     // Проекты с той машины кладутся в ту же корзину, что и
                     // свои: один проект, над которым работают с двух машин,
                     // должен дать одну строку с общей суммой, а не две.
@@ -357,6 +359,12 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 self.remoteErrors = errs
                 self.remoteSessions = remoteSessions
                 self.remoteMemory = remoteMemory
+                CodexAPI.shared.remoteScanned = true
+                // Codex с машин (1.24.0): самый свежий снимок из всех.
+                if Prefs.codexEnabled, let best = CodexUsageParser.freshest(codexSnaps) {
+                    CodexAPI.shared.acceptRemote(best.answer, from: best.label)
+                    Notifier.check(best.answer.usage)
+                }
                 self.chats = Transcripts.named(byChat, top: Prefs.maxChats)
                 guard w.count == cutoffs.count, w.count >= 2 else { return }
                 self.sessionWindow = w[0]
@@ -404,6 +412,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     // --- строка в трее ------------------------------------------------------
     private func updateTitle() {
         guard let button = statusItem.button else { return }
+        BarTitle.codex = Prefs.codexEnabled && Prefs.codexInBar ? CodexAPI.shared.usage : nil
         // Знак сбоя в трее - по своему, более узкому правилу, чем строка
         // в меню (1.23.0): только Claude Code и API. Сбои одного claude.ai
         // держали его днями при рабочем Claude Code.
@@ -778,6 +787,15 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         var sub = Date().timeIntervalSince(u.fetchedAt) < 60
             ? L("обновлено только что", "updated just now")
             : L("обновлено \(Fmt.ago(u.fetchedAt)) назад", "updated \(Fmt.ago(u.fetchedAt)) ago")
+        // Снимок с машины датирован ходом Codex, а не опросом: подпись
+        // говорит, откуда он и когда был ход, - иначе двухчасовые цифры
+        // читались бы как живые.
+        if let src = api.source {
+            sub = Date().timeIntervalSince(u.fetchedAt) < 60
+                ? L("\(src) \u{00B7} ход только что", "\(src) \u{00B7} last turn just now")
+                : L("\(src) \u{00B7} последний ход \(Fmt.ago(u.fetchedAt)) назад",
+                    "\(src) \u{00B7} last turn \(Fmt.ago(u.fetchedAt)) ago")
+        }
         if let e = api.lastError {
             sub = L("данные от \(Fmt.hhmm(u.fetchedAt)) \u{00B7} ", "data from \(Fmt.hhmm(u.fetchedAt)) \u{00B7} ") + e
         }

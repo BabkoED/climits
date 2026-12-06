@@ -432,7 +432,10 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
             check("showSessions", L("Кто работает и кто ждёт", "Who is working and who waits"), Prefs.showSessions),
             check("watchLoops", L("Ловить кручение на месте", "Catch sessions looping"), Prefs.watchLoops),
             activity, chats,
-            check("codexEnabled", L("Codex: лимиты, если он стоит", "Codex: limits, if installed"), Prefs.codexEnabled),
+            check("codexEnabled", L("Codex: лимиты, если он стоит здесь или на машине из списка",
+                                    "Codex: limits, if installed here or on a listed machine"), Prefs.codexEnabled),
+            check("codexInBar", L("Codex и в строке меню: «Cx 52%»", "Codex in the menu bar too: «Cx 52%»"),
+                  Prefs.codexInBar),
         ])
 
         let barGlyphs = fieldRow([
@@ -1077,6 +1080,7 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
             Prefs.codexEnabled = on
             if !on { Notifier.cancelResets(prefix: "codex_") }
             applied(); return
+        case "codexInBar": Prefs.codexInBar = on; applied(); return
         default: break
         }
         // При включённом «своём формате» выбор ДОПОЛНЯЕТ строку, а не

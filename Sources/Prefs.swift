@@ -468,6 +468,29 @@ struct Prefs {
     static var codexEnabled: Bool {
         get { bool("codexEnabled", false) } set { d.set(newValue, forKey: "codexEnabled") } }
 
+    // Codex и в строке меню (1.24.0), рядом с цифрами Claude: «Cx 52%».
+    // Антон 06.12.2026: «чтобы наглядно было видно всё у меня». Включено
+    // по умолчанию - работает только вместе с самим Codex, а его включает
+    // человек.
+    static var codexInBar: Bool {
+        get { bool("codexInBar", true) } set { d.set(newValue, forKey: "codexInBar") } }
+
+    // Куски Codex дописываются к любой строке - и к собранной галочками,
+    // и к своему формату, если в нём их ещё нет. Стопка: окно Codex к окну
+    // Claude, неделя к неделе - столбики читаются парами. Одна строка -
+    // только пятичасовое: место в трее кончается раньше.
+    static func withCodex(_ t: String, on: Bool) -> String {
+        guard on, !t.contains("{cx") else { return t }
+        if let r = t.range(of: BarTitle.lineBreak) {
+            return String(t[..<r.lowerBound]) + " \u{00B7} {cx}" + BarTitle.lineBreak
+                + String(t[r.upperBound...]) + " \u{00B7} {cx7d}"
+        }
+        if t.contains(BarTitle.subBreak) {
+            return t + " \u{00B7} " + (t.contains("{7d}" + BarTitle.subBreak) ? "{cx7d}" : "{cx}")
+        }
+        return t + " \u{00B7} {cx}"
+    }
+
     // Вид выпадающего меню: карточки (1.20.0, как у CodexBar) или прежние
     // строки табуляторами. Карточки по умолчанию - слово Антона 24.09.2026
     // «дизайн там мне понравился, аккуратный и понятный». Строки остаются:
@@ -559,11 +582,12 @@ struct Prefs {
 
     // Итоговый шаблон: либо свой, либо собранный из галочек.
     static var effectiveTemplate: String {
+        let cx = codexEnabled && codexInBar
         if useCustomTemplate {
             let t = customTemplate.trimmingCharacters(in: .whitespaces)
-            if !t.isEmpty { return t }
+            if !t.isEmpty { return withCodex(t, on: cx) }
         }
-        return defaultTemplateFromCheckboxes()
+        return withCodex(defaultTemplateFromCheckboxes(), on: cx)
     }
 
     static func defaultTemplateFromCheckboxes() -> String {

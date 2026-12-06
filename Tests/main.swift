@@ -2245,6 +2245,58 @@ check("вход Codex: CODEX_HOME уважается",
 check("вход Codex: по умолчанию ~/.codex",
       CodexAuth.path(env: [:]).path.hasSuffix("/.codex/auth.json"))
 
+// --- Codex с удалённой машины (1.24.0) ------------------------------------
+// Снимок из журнала Codex: window_minutes и resets_at, время хода отдельно.
+let rxNow = Date(timeIntervalSince1970: 1796600000)
+let rxObj: [String: Any] = [
+    "at": 1796598646.043, "plan": "team",
+    "primary": ["used_percent": 52.0, "window_minutes": 300, "resets_at": 1796613085],
+    "secondary": ["used_percent": 54.0, "window_minutes": 10080, "resets_at": 1797022997],
+]
+let rx = CodexUsageParser.remote(rxObj, now: rxNow)
+check("Codex с машины: разобран", rx != nil)
+check("Codex с машины: окно", rx?.usage.bucket("codex_primary")?.pct ?? -1, 52)
+check("Codex с машины: неделя", rx?.usage.bucket("codex_secondary")?.pct ?? -1, 54)
+check("Codex с машины: имя окна по минутам", rx?.usage.bucket("codex_primary")?.long, L("Codex, 5 ч", "Codex, 5 h"))
+check("Codex с машины: неделя по минутам", rx?.usage.bucket("codex_secondary")?.long, L("Codex, неделя", "Codex, week"))
+check("Codex с машины: длина окна едет в темп", rx?.usage.bucket("codex_primary")?.window ?? 0, 18000)
+check("Codex с машины: тариф", rx?.plan, "team")
+check("Codex с машины: время данных - время хода",
+      rx?.usage.fetchedAt.timeIntervalSince1970 ?? 0, 1796598646.043)
+var rxOld = rxObj
+rxOld["primary"] = ["used_percent": 97.0, "window_minutes": 300, "resets_at": 1796590000]
+let rxReset = CodexUsageParser.remote(rxOld, now: rxNow)
+check("Codex с машины: сброс прошёл - ноль, а не 97", rxReset?.usage.bucket("codex_primary")?.pct ?? -1, 0)
+check("Codex с машины: прошедший сброс не показывается", rxReset?.usage.bucket("codex_primary")?.resetsAt == nil)
+check("Codex с машины: без времени - не снимок", CodexUsageParser.remote(["primary": rxObj["primary"]!]) == nil)
+check("Codex с машины: nil - не снимок", CodexUsageParser.remote(nil) == nil)
+check("Codex с машины: без окон - не снимок", CodexUsageParser.remote(["at": 1.0]) == nil)
+var rxLater = rxObj
+rxLater["at"] = 1796599000.0
+let rxPick = CodexUsageParser.freshest([(label: "vps7", answer: rx!),
+                                        (label: "mono", answer: CodexUsageParser.remote(rxLater, now: rxNow)!)])
+check("Codex с машин: берётся самый свежий снимок", rxPick?.label, "mono")
+check("Codex с машин: пусто - ничего", CodexUsageParser.freshest([]) == nil)
+
+// Строка трея: куски Codex к любой строке.
+check("Codex в трее: стопка - окно к окну, неделя к неделе",
+      Prefs.withCodex("{5h}{br}{7d}", on: true), "{5h} \u{00B7} {cx}{br}{7d} \u{00B7} {cx7d}")
+check("Codex в трее: одна строка - только окно", Prefs.withCodex("{5h} {7d}", on: true), "{5h} {7d} \u{00B7} {cx}")
+check("Codex в трее: одна неделя крупно - неделя Codex",
+      Prefs.withCodex("{7d}{sub}{7d.left}", on: true), "{7d}{sub}{7d.left} \u{00B7} {cx7d}")
+check("Codex в трее: выключено - строка как была", Prefs.withCodex("{5h}{br}{7d}", on: false), "{5h}{br}{7d}")
+check("Codex в трее: свой формат с {cx} не трогаем", Prefs.withCodex("{cx} {5h}", on: true), "{cx} {5h}")
+BarTitle.codex = rx?.usage
+let cxLines = BarTitle.lines("{5h} \u{00B7} {cx}{br}{7d} \u{00B7} {cx7d}", usage: a, stale: false)
+check("Codex в трее: «Cx 52%» в первой строке", cxLines.first?.hasSuffix("Cx 52%") ?? false)
+check("Codex в трее: «Cx 54%» во второй", cxLines.last?.hasSuffix("Cx 54%") ?? false)
+BarTitle.codex = rxReset?.usage
+check("Codex в трее: сброс прошёл - 0%",
+      BarTitle.render("{cx}", usage: a, stale: false), "Cx 0%")
+BarTitle.codex = nil
+check("Codex в трее: нет цифр - кусок схлопнут без «·»",
+      BarTitle.render("{5h} \u{00B7} {cx}", usage: a, stale: false), BarTitle.render("{5h}", usage: a, stale: false))
+
 // Ревью 1.20.0.
 let pFull = Pace.reading(key: "five_hour", pct: 100, resetsAt: pNow.addingTimeInterval(3600), now: pNow)
 check("упёрся - не «упрёшься в сейчас»", pFull?.hitsAt == nil && !(pFull?.lastsToReset ?? true))
