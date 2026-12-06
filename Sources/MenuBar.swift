@@ -1524,7 +1524,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
           "primary_window":{"used_percent":12,"reset_at":\(Int(Date().timeIntervalSince1970) + 3 * 3600),"limit_window_seconds":18000}}}]}
         """
         if let a = CodexUsageParser.parse(Data(cx.utf8)) {
-            CodexAPI.shared.injectForShot(a.usage, plan: a.plan)
+            // Источник - машина (1.24.0): так Codex живёт у Антона, и в
+            // кадре видна подпись «mono · ход только что».
+            CodexAPI.shared.injectForShot(a.usage, plan: a.plan, source: "mono")
         }
         ServiceStatusFetch.claude.injectForShot(ServiceStatus(
             level: 2, indicator: "major", description: "Partial System Outage",

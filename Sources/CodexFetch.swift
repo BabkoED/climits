@@ -57,9 +57,10 @@ final class CodexAPI {
         })
 
     // Только для снимка в CI.
-    func injectForShot(_ u: Usage, plan p: String?) {
+    func injectForShot(_ u: Usage, plan p: String?, source s: String? = nil) {
         usage = u
         plan = p
+        source = s
         lastError = nil
         lastTry = Date()
     }
