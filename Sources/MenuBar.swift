@@ -534,7 +534,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         // ПО СИСТЕМАМ (1.25.0): Claude над Codex, окно и неделя колонками.
         // Поверх шаблона: его строка возвращается, как только галочку
         // сняли или Codex замолчал.
-        let cxNow = Prefs.codexEnabled ? CodexAPI.shared.usage : nil
+        // «Codex и в строке меню» снята - в сетке остаётся один Claude.
+        let cxNow = Prefs.codexEnabled && Prefs.codexInBar ? CodexAPI.shared.usage : nil
         if Prefs.barBySystem, Prefs.codexEnabled,
            let grid = BarGrid.grid(Prefs.gridSpec, claude: u, codex: cxNow, stale: stale,
                                    codexStale: CodexAPI.shared.lastError != nil) {

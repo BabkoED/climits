@@ -261,6 +261,7 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
         return page([
             previewCard,
             sectionTitle(L("Claude и Codex", "Claude and Codex")), gridCard(),
+            gridActiveNoteView(),
             customNote,
             sectionTitle(L("Значок", "Icon")), iconCard,
             sectionTitle(L("Что показывать", "What to show")), showCard,
@@ -278,6 +279,14 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
     private var gridTiles: [NSButton] = []
     private var gridBody: NSView?
     private var gridNeedCodex: NSView?
+    private var gridActiveNote: NSView?
+
+    // Сетка включена - разделы ниже строку меню не меняют. Видимой строкой,
+    // а не подсказкой при наведении: на молча неработающий выбор Антон уже
+    // жаловался (10.10.2026, для своего формата - customNote).
+    private func markGridActive() {
+        gridActiveNote?.isHidden = !(Prefs.barBySystem && Prefs.codexEnabled)
+    }
 
     private func gridCard() -> NSView {
         let on = check("barBySystem", L("Показывать по системам: Claude и Codex своими строками",
@@ -344,6 +353,14 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
         return CardView([on, need, body])
     }
 
+    private func gridActiveNoteView() -> NSView {
+        let n = note(L("Пока включено «по системам», выбор ниже строку меню не меняет - он для строки без Codex.",
+                       "While \"by system\" is on, the choices below do not change the menu bar - they are for the line without Codex."))
+        gridActiveNote = n
+        markGridActive()
+        return n
+    }
+
     // Картинки плиток - тем же кодом, что и строка меню, на выдуманных
     // цифрах и с текущими подписью и полями: выбор раскладки видно сразу.
     private func refreshGridTiles() {
@@ -353,7 +370,8 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
             var spec = current
             spec.layout = BarGrid.Layout(rawValue: raw) ?? .rows
             if let g = BarGrid.grid(spec, claude: SettingsWindowController.sample,
-                                    codex: SettingsWindowController.sampleCodex, stale: false) {
+                                    codex: Prefs.codexInBar ? SettingsWindowController.sampleCodex : nil,
+                                    stale: false) {
                 b.image = BarImage.grid(g, icon: Prefs.gridRing ? .ring(62) : .none, height: 22)
             }
             let on = spec.layout == current.layout
@@ -559,7 +577,7 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
             activity, chats,
             check("codexEnabled", L("Codex: лимиты с машин из списка (нет списка - с этой)",
                                     "Codex: limits from listed machines (none listed - from this one)"), Prefs.codexEnabled),
-            check("codexInBar", L("Codex и в строке меню: «Cx 52%»", "Codex in the menu bar too: «Cx 52%»"),
+            check("codexInBar", L("Codex и в строке меню", "Codex in the menu bar too"),
                   Prefs.codexInBar),
         ])
 
@@ -1205,11 +1223,13 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
             Prefs.codexEnabled = on
             if !on { Notifier.cancelResets(prefix: "codex_") }
             gridNeedCodex?.isHidden = on
+            markGridActive()
             applied(); return
-        case "codexInBar": Prefs.codexInBar = on; applied(); return
+        case "codexInBar": Prefs.codexInBar = on; refreshGridTiles(); applied(); return
         case "barBySystem":
             Prefs.barBySystem = on
             gridBody?.isHidden = !on
+            markGridActive()
             applied(); return
         case "gridRing": Prefs.gridRing = on; refreshGridTiles(); applied(); return
         default: break
@@ -1498,7 +1518,8 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
         // По системам - превью тем же видом, что и трей, иначе оно показывало
         // бы строку, которой в строке меню нет.
         if Prefs.barBySystem, Prefs.codexEnabled,
-           let g = BarGrid.grid(Prefs.gridSpec, claude: s, codex: SettingsWindowController.sampleCodex, stale: false) {
+           let g = BarGrid.grid(Prefs.gridSpec, claude: s,
+                                codex: Prefs.codexInBar ? SettingsWindowController.sampleCodex : nil, stale: false) {
             previewView.image = BarImage.grid(g, icon: Prefs.gridRing ? .ring(pct) : .none,
                                               height: NSStatusBar.system.thickness)
             return
