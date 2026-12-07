@@ -282,6 +282,7 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
     private var gridLogoColorBox: NSButton?
     private var gridWeekSeg: NSSegmentedControl?
     private var gridNeedCodex: NSView?
+    private var gridCodexBox: NSButton?
     private var gridActiveNote: NSView?
 
     // Сетка включена - разделы ниже строку меню не меняют. Видимой строкой,
@@ -365,11 +366,20 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
         refreshGridTiles()
         // Без Codex сетке нечего показывать, и предпросмотр остаётся прежним -
         // без этой строки непонятно, почему выбор ничего не меняет.
-        let need = note(L("Включится, когда отмечен Codex - вкладка «Меню».",
-                          "Takes effect once Codex is ticked - the Menu tab."))
+        // Флажок самого Codex - здесь же, а не ссылкой на другую вкладку:
+        // Антон 07.12.2026 отметил «по системам», а Codex в трее не появился.
+        // Тот же ключ, что на вкладке «Меню»; оба флажка держит в согласии setFlag.
+        let cx = NSButton(checkboxWithTitle: L("Codex включён - то же, что на вкладке «Меню»",
+                                               "Codex on - same as on the Menu tab"),
+                          target: self, action: #selector(toggleCheck(_:)))
+        cx.identifier = NSUserInterfaceItemIdentifier("codexEnabled")
+        cx.state = Prefs.codexEnabled ? .on : .off
+        gridCodexBox = cx
+        let need = note(L("Без Codex сетке нечего показывать - отметь флажок выше.",
+                          "Without Codex the grid has nothing to show - tick the box above."))
         need.isHidden = Prefs.codexEnabled
         gridNeedCodex = need
-        return CardView([on, need, body])
+        return CardView([on, cx, need, body])
     }
 
     private func gridActiveNoteView() -> NSView {
@@ -1244,6 +1254,8 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
         case "codexEnabled":
             Prefs.codexEnabled = on
             if !on { Notifier.cancelResets(prefix: "codex_") }
+            checkboxes["codexEnabled"]?.state = on ? .on : .off
+            gridCodexBox?.state = on ? .on : .off
             gridNeedCodex?.isHidden = on
             markGridActive()
             applied(); return
