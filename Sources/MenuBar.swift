@@ -525,10 +525,33 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         // {icon} отдаётся пустым, и он схлопывается вместе со своим
         // разделителем. Иначе в строке стояли бы оба - и картинка, и знак.
         let ring = Prefs.barRing && template.contains("{icon}")
+        let trailing = template.trimmingCharacters(in: .whitespaces).hasSuffix("{icon}")
         let stale = u.isStale || lastError != nil
         // Строка меню остаётся нейтральной, пока всё спокойно: цветом
         // в строке меню стоит тревожить только по делу.
         let color = u.worst.map { Palette.titleColor(for: $0) } ?? NSColor.labelColor
+
+        // ПО СИСТЕМАМ (1.25.0): Claude над Codex, окно и неделя колонками.
+        // Поверх шаблона: его строка возвращается, как только галочку
+        // сняли или Codex замолчал.
+        if Prefs.barBySystem,
+           let rows = BarGrid.rows(claude: u, codex: BarTitle.codex, stale: stale) {
+            let pct = u.worst?.pct ?? 0
+            let icon: BarImage.Icon = !template.contains("{icon}") ? .none
+                : (Prefs.barRing ? .ring(pct) : .glyph(Fmt.icon(for: pct)))
+            var prefix = key
+            if alarm != nil && !ring { prefix = "\u{26A0} " + prefix }
+            button.image = BarImage.grid(rows: rows, icon: icon,
+                                         height: NSStatusBar.system.thickness,
+                                         badge: ring ? badge : nil, trailing: trailing,
+                                         prefix: prefix, ringColor: color)
+            button.imagePosition = .imageOnly
+            button.attributedTitle = NSAttributedString(string: "")
+            let spoken = BarGrid.spoken(rows)
+            button.toolTip = spoken
+            button.setAccessibilityLabel(spoken)
+            return
+        }
 
         // ДВЕ СТРОКИ (1.22.0): окно над неделей, мелким шрифтом, картинкой
         // у кнопки - см. BarImage. Значок встаёт слева от обеих строк, а не
@@ -537,7 +560,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                                    money: money ?? nil, tokens: tokens ?? nil,
                                    sessions: Sessions.summary(sessions),
                                    iconGlyph: "", stale: stale)
-        let trailing = template.trimmingCharacters(in: .whitespaces).hasSuffix("{icon}")
         if lines.count > 1 {
             let pct = u.worst?.pct ?? 0
             let icon: BarImage.Icon = !template.contains("{icon}") ? .none

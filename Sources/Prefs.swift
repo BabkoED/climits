@@ -475,6 +475,12 @@ struct Prefs {
     static var codexInBar: Bool {
         get { bool("codexInBar", true) } set { d.set(newValue, forKey: "codexInBar") } }
 
+    // Строка меню по системам (1.25.0): Claude над Codex, окно и неделя
+    // колонками. Включена по умолчанию - так просил Антон 07.12.2026.
+    // Работает поверх своего формата: выключил - вернулась его строка.
+    static var barBySystem: Bool {
+        get { bool("barBySystem", true) } set { d.set(newValue, forKey: "barBySystem") } }
+
     // Куски Codex дописываются к любой строке - и к собранной галочками,
     // и к своему формату, если в нём их ещё нет. Стопка: окно Codex к окну
     // Claude, неделя к неделе - столбики читаются парами. Одна строка -

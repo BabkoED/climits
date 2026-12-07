@@ -113,4 +113,80 @@ enum BarImage {
         img.isTemplate = false
         return img
     }
+
+    // Сетка по системам (1.25.0): подпись системы приглушённо, проценты
+    // колонками вправо - разряды стоят друг под другом. Каждая клетка
+    // красится по своей нагрузке: Codex на 90% краснеет сам, даже когда
+    // Claude спокоен. prefix - ключ входа или знак сбоя перед первой строкой.
+    static func grid(rows: [BarGrid.Row], icon: Icon, height: CGFloat,
+                     badge: NSColor? = nil, trailing: Bool = false,
+                     prefix: String = "", ringColor: NSColor = .labelColor) -> NSImage {
+        let font = stackFont(height: height)
+        func text(_ s: String, _ c: NSColor) -> NSAttributedString {
+            return NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: c])
+        }
+        let labels = rows.enumerated().map { i, r in
+            text((i == 0 ? prefix : "") + r.label, .secondaryLabelColor)
+        }
+        let cols = rows.map { $0.cells.count }.max() ?? 0
+        let cells: [[NSAttributedString]] = rows.map { r in
+            r.cells.map { c in text(c.text, c.bucket.map { Palette.titleColor(for: $0) } ?? .labelColor) }
+        }
+        let labelW = ceil(labels.map { $0.size().width }.max() ?? 0)
+        var colW: [CGFloat] = []
+        for j in 0..<cols {
+            colW.append(ceil(cells.compactMap { j < $0.count ? $0[j].size().width : nil }.max() ?? 0))
+        }
+        // Зазор подписи - полпробела, между колонками - пробел с лишним:
+        // окно и неделя должны читаться двумя числами, а не одним.
+        let space = ceil(text(" ", .labelColor).size().width)
+        let gapLabel = max(2, space * 0.6).rounded()
+        let gapCol = max(4, space * 1.4).rounded()
+        let textW = labelW + colW.reduce(0) { $0 + gapCol + $1 } - gapCol + gapLabel
+
+        var ringImage: NSImage? = nil
+        var glyphText: NSAttributedString? = nil
+        switch icon {
+        case .none: break
+        case .ring(let pct):
+            ringImage = RingBar.image(percent: pct, color: ringColor, font: Palette.barFont,
+                                      trailing: trailing, badge: badge)
+        case .glyph(let g):
+            glyphText = NSAttributedString(string: trailing ? " " + g : g + " ", attributes: [
+                .font: Palette.barFont, .foregroundColor: ringColor])
+        }
+        let iconW = ringImage?.size.width ?? ceil(glyphText?.size().width ?? 0)
+        let size = NSSize(width: max(1, iconW + textW), height: height)
+        let barFont = Palette.barFont
+
+        let img = NSImage(size: size, flipped: false) { _ in
+            func draw(_ t: NSAttributedString, _ f: NSFont, x: CGFloat, bandY: CGFloat, bandH: CGFloat) {
+                let baseline = bandY + (bandH - f.capHeight) / 2
+                t.draw(at: NSPoint(x: x, y: (baseline + f.descender).rounded()))
+            }
+            let iconX: CGFloat = trailing ? textW : 0
+            let textX: CGFloat = trailing ? 0 : iconW
+            if let r = ringImage {
+                let y = ((height - r.size.height) / 2).rounded()
+                r.draw(in: NSRect(x: iconX, y: y, width: r.size.width, height: r.size.height))
+            } else if let g = glyphText {
+                draw(g, barFont, x: iconX, bandY: 0, bandH: height)
+            }
+            let band = height / CGFloat(max(1, rows.count))
+            for (i, _) in rows.enumerated() {
+                // Первая строка - верхняя полоса.
+                let bandY = height - band * CGFloat(i + 1)
+                draw(labels[i], font, x: textX, bandY: bandY, bandH: band)
+                var x = textX + labelW + gapLabel
+                for (j, c) in cells[i].enumerated() {
+                    // Вправо внутри колонки: разряды друг под другом.
+                    draw(c, font, x: x + colW[j] - ceil(c.size().width), bandY: bandY, bandH: band)
+                    x += colW[j] + gapCol
+                }
+            }
+            return true
+        }
+        img.isTemplate = false
+        return img
+    }
 }

@@ -436,6 +436,9 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
                                     "Codex: limits from listed machines (none listed - from this one)"), Prefs.codexEnabled),
             check("codexInBar", L("Codex и в строке меню: «Cx 52%»", "Codex in the menu bar too: «Cx 52%»"),
                   Prefs.codexInBar),
+            check("barBySystem", L("Строка меню по системам: Claude над Codex, окно и неделя",
+                                   "Menu bar by system: Claude over Codex, window and week"),
+                  Prefs.barBySystem),
         ])
 
         let barGlyphs = fieldRow([
@@ -1081,6 +1084,7 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
             if !on { Notifier.cancelResets(prefix: "codex_") }
             applied(); return
         case "codexInBar": Prefs.codexInBar = on; applied(); return
+        case "barBySystem": Prefs.barBySystem = on; applied(); return
         default: break
         }
         // При включённом «своём формате» выбор ДОПОЛНЯЕТ строку, а не
@@ -1364,6 +1368,15 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
         let pct = s.worst?.pct ?? 0
         let icon: BarImage.Icon = !t.contains("{icon}") ? .none
             : (Prefs.barRing ? .ring(pct) : .glyph(Fmt.icon(for: pct)))
+        // По системам - превью тем же видом, что и трей, иначе оно показывало
+        // бы строку, которой в строке меню нет.
+        if Prefs.barBySystem, Prefs.codexEnabled, Prefs.codexInBar,
+           let rows = BarGrid.rows(claude: s, codex: SettingsWindowController.sampleCodex, stale: false) {
+            previewView.image = BarImage.grid(rows: rows, icon: icon,
+                                              height: NSStatusBar.system.thickness,
+                                              trailing: t.trimmingCharacters(in: .whitespaces).hasSuffix("{icon}"))
+            return
+        }
         previewView.image = BarImage.image(lines: lines, color: .labelColor, icon: icon,
                                            height: NSStatusBar.system.thickness,
                                            trailing: t.trimmingCharacters(in: .whitespaces).hasSuffix("{icon}"),
@@ -1371,6 +1384,15 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
     }
 
     static let sampleMoney = MoneyView.make(spent: 12.40, partial: true)
+    // Codex для превью - снимок той же формы, что едет с машины.
+    static var sampleCodex: Usage? {
+        let now = Date().timeIntervalSince1970
+        return CodexUsageParser.remote([
+            "at": now, "plan": "plus",
+            "primary": ["used_percent": 34.0, "window_minutes": 300, "resets_at": now + 10_000],
+            "secondary": ["used_percent": 61.0, "window_minutes": 10080, "resets_at": now + 170_000],
+        ])?.usage
+    }
     static let sampleTokens = TokensView(spent: 1_240_000)
 
     static let sample: Usage = {

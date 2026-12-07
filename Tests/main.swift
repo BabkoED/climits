@@ -2311,6 +2311,34 @@ if case .success(let r) = clAns {
     check("Claude с машины: едет в ответе обхода", false)
 }
 
+// --- Строка меню по системам (1.25.0) -------------------------------------
+let gNow = Date(timeIntervalSince1970: 1796600000)
+let gClaude = UsageParser.parse(body: #"{"five_hour":{"utilization":57.0,"resets_at":"2030-01-01T00:00:00+00:00"},"seven_day":{"utilization":13.0,"resets_at":"2030-01-05T00:00:00+00:00"}}"#,
+                                fetchedAt: gNow, isStale: false)!
+let gCodex = CodexUsageParser.remote([
+    "at": 1796599000.0, "plan": "plus",
+    "primary": ["used_percent": 34.0, "window_minutes": 300, "resets_at": 4000000000.0],
+    "secondary": ["used_percent": 61.0, "window_minutes": 10080, "resets_at": 4000000000.0],
+], now: gNow)!.usage
+let gRows = BarGrid.rows(claude: gClaude, codex: gCodex, stale: false, now: gNow)
+check("по системам: две строки", gRows?.count ?? 0, 2)
+check("по системам: Claude - окно и неделя", gRows?[0].cells.map { $0.text }.joined(separator: " ") ?? "", "57% 13%")
+check("по системам: Codex - окно и неделя", gRows?[1].cells.map { $0.text }.joined(separator: " ") ?? "", "34% 61%")
+check("по системам: подписи", gRows?.map { $0.label }.joined(separator: "/") ?? "", "Cl/Cx")
+check("по системам: без Codex - прежняя строка", BarGrid.rows(claude: gClaude, codex: nil, stale: false) == nil)
+let gStale = BarGrid.rows(claude: gClaude, codex: gCodex, stale: true, now: gNow)
+check("по системам: несвежий Claude - «~» у его недели", gStale?[0].cells[1].text ?? "", "13%~")
+check("по системам: Codex «~» не получает", gStale?[1].cells[1].text ?? "", "61%")
+let gReset = CodexUsageParser.remote([
+    "at": 1796599000.0,
+    "primary": ["used_percent": 97.0, "window_minutes": 300, "resets_at": 1796599500.0],
+    "secondary": ["used_percent": 61.0, "window_minutes": 10080, "resets_at": 4000000000.0],
+], now: gNow)!.usage
+let gResetRows = BarGrid.rows(claude: gClaude, codex: gReset, stale: false, now: gNow)
+check("по системам: сброс прошёл - 0%, а не 97%", gResetRows?[1].cells[0].text ?? "", "0%")
+check("по системам: ноль после сброса не красится", (gResetRows?[1].cells[0].bucket?.pct ?? 0) == 0)
+check("по системам: на слух", BarGrid.spoken(gRows ?? []).contains("Codex: "))
+
 // Источник Codex: есть машины - только с них, к chatgpt.com с мака ни шагу.
 check("Codex: машин нет - свой запрос",
       CodexSource.next(hasTargets: false, scanned: true, hasSnapshot: false, fresh: false) == .askAPI)

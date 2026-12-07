@@ -551,6 +551,56 @@ enum BarTitle {
     }
 }
 
+// Строка меню по системам (1.25.0): Claude над Codex, слева окно, справа
+// неделя - «Cl 57% 13%» над «Cx 34% 61%». Слово Антона 07.12.2026: «чтобы я
+// видел кратко лимиты пятичасовые и недельные по каждой системе». Шаблоном
+// это не собрать: колонки должны стоять ровно, а чистка шаблона склеивает
+// любые пробелы и табуляции в один. Поэтому - своя раскладка, а рисует её
+// BarImage.grid. Время до сброса сюда не идёт намеренно: оно в меню, а в
+// строке меню кратко.
+enum BarGrid {
+    struct Cell {
+        let text: String
+        // По чему красить: ноль после сброса и пустая клетка - без цвета.
+        let bucket: Bucket?
+    }
+    struct Row {
+        let label: String
+        let cells: [Cell]
+    }
+
+    // nil - Codex в строку не просили или цифр его нет: тогда строка меню
+    // прежняя, по шаблону, и одной системе сетка ни к чему.
+    static func rows(claude: Usage, codex: Usage?, stale: Bool, now: Date = Date()) -> [Row]? {
+        guard let cx = codex else { return nil }
+        let cxWin = cx.bucket("codex_primary")
+        let cxWeek = cx.bucket("codex_secondary")
+        guard cxWin != nil || cxWeek != nil else { return nil }
+        func cell(_ b: Bucket?) -> Cell {
+            guard let b = b else { return Cell(text: "\u{2013}", bucket: nil) }
+            // Сброс уже прошёл, а снимок прежний - это ноль, а не «97%».
+            if let r = b.resetsAt, r <= now { return Cell(text: "0%", bucket: nil) }
+            return Cell(text: "\(b.pct)%", bucket: b)
+        }
+        var cl = [cell(claude.session), cell(claude.bucket("seven_day"))]
+        // Несвежие цифры Claude - тем же «~», что и в строке по шаблону.
+        if stale { cl[1] = Cell(text: cl[1].text + "~", bucket: cl[1].bucket) }
+        return [Row(label: "Cl", cells: cl),
+                Row(label: "Cx", cells: [cell(cxWin), cell(cxWeek)])]
+    }
+
+    // Для читалки экрана и подсказки при наведении: колонки без заголовков
+    // понятны глазу, но не на слух.
+    static func spoken(_ rows: [Row]) -> String {
+        let names = ["Cl": "Claude", "Cx": "Codex"]
+        return rows.map { r in
+            let w = r.cells.first?.text ?? ""
+            let k = r.cells.count > 1 ? r.cells[1].text : ""
+            return "\(names[r.label] ?? r.label): " + L("окно \(w), неделя \(k)", "window \(w), week \(k)")
+        }.joined(separator: " \u{00B7} ")
+    }
+}
+
 // Галочки как конструктор шаблона.
 //
 // Пока «свой формат» выключен, галочки собирают строку с нуля - это
