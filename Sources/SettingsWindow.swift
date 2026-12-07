@@ -279,6 +279,7 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
     private var gridTiles: [NSButton] = []
     private var gridBody: NSView?
     private var gridWinSeg: NSSegmentedControl?
+    private var gridLogoColorBox: NSButton?
     private var gridWeekSeg: NSSegmentedControl?
     private var gridNeedCodex: NSView?
     private var gridActiveNote: NSView?
@@ -339,6 +340,9 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
         let logoColorBox = check("gridLogoColor", L("Знаки в фирменных цветах: Claude оранжевый, Codex зелёный",
                                                    "Brand-coloured logos: Claude orange, Codex green"),
                                  Prefs.gridLogoColor)
+        // Цвет есть только у знака: при буквах и без подписи галочка не делает ничего.
+        logoColorBox.isEnabled = spec.label == .logo
+        gridLogoColorBox = logoColorBox
         let orderSeg = NSSegmentedControl(labels: [L("Claude первым", "Claude first"), L("Codex первым", "Codex first")],
                                           trackingMode: .selectOne,
                                           target: self, action: #selector(gridOrderPicked(_:)))
@@ -412,6 +416,7 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
         let i = sender.selectedSegment
         guard i >= 0 && i < BarGrid.Label.allCases.count else { return }
         setGrid { $0.label = BarGrid.Label.allCases[i] }
+        gridLogoColorBox?.isEnabled = BarGrid.Label.allCases[i] == .logo
     }
 
     @objc private func gridFieldsPicked(_ sender: NSSegmentedControl) {
