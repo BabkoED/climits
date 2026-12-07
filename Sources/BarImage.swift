@@ -125,6 +125,8 @@ enum BarImage {
         let font = rows == 1 ? Palette.barFont : stackFont(height: height)
         let logoSmall = max(9, min(14, (font.capHeight * 1.6).rounded()))
         let logoBig = max(12, min(17, (height * 0.7).rounded()))
+        // Зазор между маленьким знаком внутри клетки и числом после него.
+        let logoGap: CGFloat = 2
         func text(_ s: String, _ c: NSColor) -> NSAttributedString {
             return NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: c])
         }
@@ -136,7 +138,9 @@ enum BarImage {
             switch c.kind {
             case .logo: return c.spans ? logoBig : logoSmall
             case .empty: return 0
-            default: return ceil(text(c.text, .labelColor).size().width)
+            default:
+                let logoW = c.leadLogo == nil ? 0 : logoSmall + logoGap
+                return ceil(text(c.lead + c.text, .labelColor).size().width + logoW)
             }
         }
         let cols = g.map { $0.count }.max() ?? 0
@@ -213,9 +217,20 @@ enum BarImage {
                     case .empty:
                         break
                     default:
-                        let t = text(c.text, colour(c))
-                        let w = ceil(t.size().width)
-                        draw(t, font, x: c.leading ? x : x + colW[j] - w, bandY: bandY, bandH: band)
+                        let leadT = text(c.lead, .secondaryLabelColor)
+                        let numT = text(c.text, colour(c))
+                        let leadW = c.lead.isEmpty ? 0 : ceil(leadT.size().width)
+                        let logoW = c.leadLogo == nil ? 0 : logoSmall + logoGap
+                        let w = leadW + logoW + ceil(numT.size().width)
+                        var cx = c.leading ? x : x + colW[j] - w
+                        if leadW > 0 { draw(leadT, font, x: cx, bandY: bandY, bandH: band); cx += leadW }
+                        if let sys = c.leadLogo {
+                            Logo.color(sys).setFill()
+                            Logo.path(sys, in: NSRect(x: cx, y: (bandY + (band - logoSmall) / 2).rounded(),
+                                                      width: logoSmall, height: logoSmall)).fill()
+                            cx += logoW
+                        }
+                        draw(numT, font, x: cx, bandY: bandY, bandH: band)
                     }
                     x += colW[j]
                 }

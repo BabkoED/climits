@@ -2342,7 +2342,7 @@ func gText(_ g: BarGrid.Grid?) -> String {
         switch c.kind {
         case .logo(let s): return "[" + s.rawValue + "]"
         case .empty: return "_"
-        default: return c.text
+        default: return c.lead + (c.leadLogo.map { "[" + $0.rawValue + "]" } ?? "") + c.text
         }
     }.joined(separator: " ") }.joined(separator: " / ")
 }
@@ -2399,12 +2399,30 @@ let gWeek = CodexUsageParser.remote([
     "primary": ["used_percent": 69.0, "window_minutes": 10080, "resets_at": 4000000000.0],
 ], now: gNow)!.usage
 gSpec = BarGrid.Spec()
-check("конструктор: Codex одна неделя - под неделей Claude, без «–»",
+// Антон 07.12.2026: сверху пятичасовое Claude, снизу недели через слэш.
+check("конструктор: Codex одна неделя - окно сверху, недели снизу, разделяет знак",
       gText(BarGrid.grid(gSpec, claude: gClaude, codex: gWeek, stale: false, now: gNow)),
-      "[claude] 57% \(g2) 13% / [codex]   69%")
-check("конструктор: Codex одна неделя - несвежая, «~» у недели",
+      "[claude] 57% \(g2) / _ 13%  [codex]69%")
+check("конструктор: Codex одна неделя - знак Claude во всю высоту",
+      BarGrid.grid(gSpec, claude: gClaude, codex: gWeek, stale: false, now: gNow)?[0][0].spans ?? false)
+check("конструктор: Codex одна неделя - слэш к левому краю, после недели Claude",
+      BarGrid.grid(gSpec, claude: gClaude, codex: gWeek, stale: false, now: gNow)?[1][2].leading ?? false)
+check("конструктор: Codex одна неделя - неделя Codex красится своей нагрузкой",
+      BarGrid.grid(gSpec, claude: gClaude, codex: gWeek, stale: false, now: gNow)?[1][2].bucket?.key, "codex_secondary")
+check("конструктор: Codex одна неделя - несвежая, «~» у недели Codex",
       gText(BarGrid.grid(gSpec, claude: gClaude, codex: gWeek, stale: false, codexStale: true, now: gNow)),
-      "[claude] 57% \(g2) 13% / [codex]   69%~")
+      "[claude] 57% \(g2) / _ 13%  [codex]69%~")
+check("конструктор: Codex одна неделя - несвежий Claude, «~» у его недели",
+      gText(BarGrid.grid(gSpec, claude: gClaude, codex: gWeek, stale: true, now: gNow)),
+      "[claude] 57% \(g2) / _ 13%~  [codex]69%")
+gSpec.label = .letters
+check("конструктор: Codex одна неделя - буквами",
+      gText(BarGrid.grid(gSpec, claude: gClaude, codex: gWeek, stale: false, now: gNow)),
+      "Cl 57% \(g2) /  13% / 69%")
+gSpec = BarGrid.Spec()
+check("конструктор: два окна у Codex - строки как раньше",
+      gText(BarGrid.grid(gSpec, claude: gClaude, codex: gCodex, stale: false, now: gNow)),
+      "[claude] 57% \(g2) 13% / [codex] 34% \(g3) 61%")
 gSpec.layout = .blocks
 check("конструктор: блоки - неделя Codex снизу, сверху пусто",
       gText(BarGrid.grid(gSpec, claude: gClaude, codex: gWeek, stale: false, now: gNow)),

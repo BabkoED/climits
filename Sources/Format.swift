@@ -601,6 +601,11 @@ enum BarGrid {
         // Время - к левому краю колонки, проценты - к правому: разряды
         // процентов встают друг под другом.
         var leading = false
+        // Приглушённый кусок перед числом - «/ » в нижней строке, где
+        // неделя Codex стоит через слэш после недели Claude (1.25.3).
+        var lead = ""
+        // Маленький знак системы между lead и числом: «/ ֎69%» (1.25.3).
+        var leadLogo: System? = nil
         var text: String {
             switch kind {
             case .text(let s), .letters(let s): return s
@@ -688,6 +693,42 @@ enum BarGrid {
 
         switch spec.layout {
         case .rows:
+            // Codex без пятичасового окна (1.25.3). Антон 07.12.2026: «нижняя
+            // строка будет занимать место... наверху наш пятичасовой лимит,
+            // внизу недельный и через слэш просто цифры кодекса». Сверху -
+            // окна тех, у кого они есть; снизу - недели через «/», у Codex
+            // без знака. Знак Claude - во всю высоту, слева.
+            if vals.count > 1, vals.contains(where: { $0.noWin }) {
+                let winF = fields.filter { Field.window.contains($0) }
+                let weekF = fields.filter { Field.week.contains($0) }
+                var top: [Cell] = [], bottom: [Cell] = []
+                let first = vals.first { !$0.noWin } ?? vals[0]
+                if let l = label(first, 0, spans: spec.label == .logo) {
+                    top.append(l)
+                    bottom.append(spec.label == .logo ? Cell(kind: .empty) : Cell(kind: .text("")))
+                }
+                // «~» - один на систему, у последнего её куска: у недели, а
+                // если недель в строке нет - у окна.
+                for v in vals where !v.noWin {
+                    var part = winF.map { cell($0, v, 0) }
+                    if weekF.isEmpty { markStale(&part, v) }
+                    top += part
+                }
+                for (i, v) in vals.enumerated() {
+                    var part = weekF.map { cell($0, v, 0) }
+                    if i > 0, !part.isEmpty {
+                        part[0].leading = true
+                        // Знаки включены - разделяет знак второй системы, слэш
+                        // лишний (Антон 07.12.2026: «значками ведь разделение
+                        // и так понятно»). Буквами или без подписи - «/».
+                        if spec.label == .logo { part[0].lead = " "; part[0].leadLogo = v.system }
+                        else { part[0].lead = "/ " }
+                    }
+                    markStale(&part, v)
+                    bottom += part
+                }
+                return [top, bottom]
+            }
             return vals.enumerated().map { g, v in
                 var row = (label(v, 0).map { [$0] } ?? []) + fields.map { cell($0, v, 0) }
                 markStale(&row, v)
