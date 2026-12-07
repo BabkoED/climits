@@ -277,6 +277,7 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
     // сразу видно в предпросмотре сверху.
     private var gridTiles: [NSButton] = []
     private var gridBody: NSView?
+    private var gridNeedCodex: NSView?
 
     private func gridCard() -> NSView {
         let on = check("barBySystem", L("Показывать по системам: Claude и Codex своими строками",
@@ -334,7 +335,13 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
         body.isHidden = !Prefs.barBySystem
         gridBody = body
         refreshGridTiles()
-        return CardView([on, body])
+        // Без Codex сетке нечего показывать, и предпросмотр остаётся прежним -
+        // без этой строки непонятно, почему выбор ничего не меняет.
+        let need = note(L("Включится, когда отмечен Codex - вкладка «Меню».",
+                          "Takes effect once Codex is ticked - the Menu tab."))
+        need.isHidden = Prefs.codexEnabled
+        gridNeedCodex = need
+        return CardView([on, need, body])
     }
 
     // Картинки плиток - тем же кодом, что и строка меню, на выдуманных
@@ -1197,6 +1204,7 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
         case "codexEnabled":
             Prefs.codexEnabled = on
             if !on { Notifier.cancelResets(prefix: "codex_") }
+            gridNeedCodex?.isHidden = on
             applied(); return
         case "codexInBar": Prefs.codexInBar = on; applied(); return
         case "barBySystem":
