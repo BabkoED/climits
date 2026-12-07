@@ -493,6 +493,8 @@ struct Prefs {
     // знаками систем оно третий значок подряд.
     static var gridRing: Bool {
         get { bool("gridRing", false) } set { d.set(newValue, forKey: "gridRing") } }
+    static var gridLogoColor: Bool {
+        get { bool("gridLogoColor", true) } set { d.set(newValue, forKey: "gridLogoColor") } }
 
     // Куски Codex дописываются к любой строке - и к собранной галочками,
     // и к своему формату, если в нём их ещё нет. Стопка: окно Codex к окну

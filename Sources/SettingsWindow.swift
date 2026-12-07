@@ -278,6 +278,8 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
     // сразу видно в предпросмотре сверху.
     private var gridTiles: [NSButton] = []
     private var gridBody: NSView?
+    private var gridWinSeg: NSSegmentedControl?
+    private var gridWeekSeg: NSSegmentedControl?
     private var gridNeedCodex: NSView?
     private var gridActiveNote: NSView?
 
@@ -319,12 +321,24 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
                                           trackingMode: .selectOne,
                                           target: self, action: #selector(gridLabelPicked(_:)))
         labelSeg.selectedSegment = BarGrid.Label.allCases.firstIndex(of: spec.label) ?? 0
-        let fieldsSeg = NSSegmentedControl(labels: [L("5ч %", "5h %"), L("5ч сброс", "5h reset"),
-                                                    L("Неделя %", "Week %"), L("Неделя сброс", "Week reset")],
-                                           trackingMode: .selectAny,
-                                           target: self, action: #selector(gridFieldsPicked(_:)))
-        for (i, f) in BarGrid.Field.allCases.enumerated() { fieldsSeg.setSelected(spec.fields.contains(f), forSegment: i) }
-        fieldsSeg.toolTip = L("«Сброс» - сколько осталось до сброса окна.", "\"Reset\" - time left until the window resets.")
+        // Окно и неделя - двумя рядами по три кнопки: «%», «до сброса»
+        // (сколько осталось) и «часы» (когда сброс по часам).
+        func fieldSeg(_ fs: [BarGrid.Field], _ clockName: String) -> NSSegmentedControl {
+            let s = NSSegmentedControl(labels: ["%", L("до сброса", "time left"), clockName],
+                                       trackingMode: .selectAny,
+                                       target: self, action: #selector(gridFieldsPicked(_:)))
+            for (i, f) in fs.enumerated() { s.setSelected(spec.fields.contains(f), forSegment: i) }
+            s.toolTip = L("«До сброса» - сколько осталось, «2ч 13м». Часы - когда сброс, «15:40».",
+                          "\"Time left\" - \"2h 13m\". Clock - when it resets, \"15:40\".")
+            return s
+        }
+        let winSeg = fieldSeg(BarGrid.Field.window, L("часы", "clock"))
+        let weekSeg = fieldSeg(BarGrid.Field.week, L("день и час", "day, time"))
+        gridWinSeg = winSeg
+        gridWeekSeg = weekSeg
+        let logoColorBox = check("gridLogoColor", L("Знаки в фирменных цветах: Claude оранжевый, Codex зелёный",
+                                                   "Brand-coloured logos: Claude orange, Codex green"),
+                                 Prefs.gridLogoColor)
         let orderSeg = NSSegmentedControl(labels: [L("Claude первым", "Claude first"), L("Codex первым", "Codex first")],
                                           trackingMode: .selectOne,
                                           target: self, action: #selector(gridOrderPicked(_:)))
@@ -334,8 +348,9 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
                             Prefs.gridRing)
 
         let body = NSStackView(views: [tilesRow, separator(),
-                                       line(L("Подпись", "Label"), labelSeg), separator(),
-                                       line(L("Показывать", "Show"), fieldsSeg), separator(),
+                                       line(L("Подпись", "Label"), labelSeg), logoColorBox, separator(),
+                                       line(L("Окно 5ч", "5h window"), winSeg),
+                                       line(L("Неделя", "Week"), weekSeg), separator(),
                                        line(L("Порядок", "Order"), orderSeg), separator(),
                                        ringBox])
         body.orientation = .vertical
@@ -400,10 +415,12 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
     }
 
     @objc private func gridFieldsPicked(_ sender: NSSegmentedControl) {
+        guard let ws = gridWinSeg, let ks = gridWeekSeg else { return }
         var f: [BarGrid.Field] = []
-        for (i, x) in BarGrid.Field.allCases.enumerated() where sender.isSelected(forSegment: i) { f.append(x) }
+        for (i, x) in BarGrid.Field.window.enumerated() where ws.isSelected(forSegment: i) { f.append(x) }
+        for (i, x) in BarGrid.Field.week.enumerated() where ks.isSelected(forSegment: i) { f.append(x) }
         // Пусто нельзя: строка меню без единой цифры ни на что не отвечает.
-        if f.isEmpty { f = [.winPct]; sender.setSelected(true, forSegment: 0) }
+        if f.isEmpty { f = [.winPct]; ws.setSelected(true, forSegment: 0) }
         setGrid { $0.fields = f }
     }
 
@@ -1232,6 +1249,7 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
             markGridActive()
             applied(); return
         case "gridRing": Prefs.gridRing = on; refreshGridTiles(); applied(); return
+        case "gridLogoColor": Prefs.gridLogoColor = on; refreshGridTiles(); applied(); return
         default: break
         }
         // При включённом «своём формате» выбор ДОПОЛНЯЕТ строку, а не

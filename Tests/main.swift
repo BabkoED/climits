@@ -2377,6 +2377,32 @@ check("конструктор: на слух",
       BarGrid.spoken(gSpec, claude: gClaude, codex: gCodex, now: gNow),
       L("Claude: окно 57%, сброс через \(g2), неделя 13% \u{00B7} Codex: окно 34%, сброс через \(g3), неделя 61%",
         "Claude: window 57%, resets in \(g2), week 13% \u{00B7} Codex: window 34%, resets in \(g3), week 61%"))
+// Часы сброса: окно - время, неделя - день и время.
+let gClk = Fmt.hhmm(gNow.addingTimeInterval(2 * 3600)), gCxClk = Fmt.hhmm(gNow.addingTimeInterval(3 * 3600))
+var gClock = BarGrid.Spec(); gClock.fields = [.winPct, .winClock]
+check("конструктор: часы сброса окна",
+      gText(BarGrid.grid(gClock, claude: gClaude, codex: gCodex, stale: false, now: gNow)),
+      "[claude] 57% \(gClk) / [codex] 34% \(gCxClk)")
+check("конструктор: часы - к левому краю",
+      BarGrid.grid(gClock, claude: gClaude, codex: gCodex, stale: false, now: gNow)?[0][2].leading ?? false)
+gClock.fields = [.weekPct, .weekClock]
+check("конструктор: неделя с днём сброса",
+      BarGrid.grid(gClock, claude: gClaude, codex: gCodex, stale: false, now: gNow)?[0][2].text ?? "",
+      Fmt.clock(gClaude.bucket("seven_day")?.resetsAt))
+gClock.fields = [.winPct, .winLeft, .winClock, .weekPct]; gClock.layout = .blocks
+check("конструктор: блоки - часы в клетке окна",
+      gText(BarGrid.grid(gClock, claude: gClaude, codex: gCodex, stale: false, now: gNow)),
+      "[claude] 57% \(g2) \(gClk) [codex] 34% \(g3) \(gCxClk) / _ 13% _ 61%")
+check("конструктор: сброс Codex прошёл - часов нет",
+      gText(BarGrid.grid(BarGrid.Spec(layout: .rows, label: .none, fields: [.winClock], order: [.codex, .claude]),
+                         claude: gClaude, codex: gReset, stale: false, now: gNow)).hasPrefix(" / "))
+check("конструктор: на слух - и часы, если включены",
+      BarGrid.spoken(BarGrid.Spec(fields: [.winPct, .winClock]), claude: gClaude, codex: nil, now: gNow)
+        .contains(L(", в ", " at ") + gClk))
+check("конструктор: часы переживают настройку строкой",
+      BarGrid.decode("rows|logo|wc,kc,wp|claude,codex").fields == [.winPct, .winClock, .weekClock])
+check("конструктор: старая настройка 1.25 читается как была",
+      BarGrid.decode("rows|logo|wp,wl,kp|claude,codex").fields == [.winPct, .winLeft, .weekPct])
 var gAll = BarGrid.Spec(); gAll.layout = .blocks; gAll.label = .letters
 gAll.fields = [.winPct, .weekLeft]; gAll.order = [.codex, .claude]
 check("конструктор: настройка строкой туда и обратно", BarGrid.decode(BarGrid.encode(gAll)) == gAll)

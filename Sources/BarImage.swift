@@ -234,10 +234,25 @@ enum Logo {
     private static let claudeOps = LogoPaths.ops(LogoPaths.claude)
     private static let openaiOps = LogoPaths.ops(LogoPaths.openai)
 
+    // Оранжевый Claude и зелёный ChatGPT - так знак узнаётся с первого
+    // взгляда. Светлый и тёмный вариант подобраны под строку меню: на
+    // светлой не ниже 3:1 (contrast.py, #ECECEC), на тёмной - ярче.
+    // «Знаки цветом» выключены - цветом текста, как прочие значки меню.
+    private static func dyn(light: UInt32, dark: UInt32) -> NSColor {
+        func c(_ h: UInt32) -> NSColor {
+            NSColor(srgbRed: CGFloat(h >> 16 & 0xff) / 255, green: CGFloat(h >> 8 & 0xff) / 255,
+                    blue: CGFloat(h & 0xff) / 255, alpha: 1)
+        }
+        return NSColor(name: nil) { a in
+            a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? c(dark) : c(light)
+        }
+    }
+    private static let claudeColor = dyn(light: 0xD36A36, dark: 0xF08A4B)
+    private static let codexColor = dyn(light: 0x0F9977, dark: 0x19C37D)
+
     static func color(_ s: BarGrid.System) -> NSColor {
-        // Фирменный терракотовый Claude; знак OpenAI - цветом текста, он
-        // у них одноцветный и в тёмной теме должен светлеть.
-        return s == .claude ? NSColor(srgbRed: 0.851, green: 0.467, blue: 0.341, alpha: 1) : .labelColor
+        guard Prefs.gridLogoColor else { return .labelColor }
+        return s == .claude ? claudeColor : codexColor
     }
 
     static func path(_ s: BarGrid.System, in r: NSRect) -> NSBezierPath {

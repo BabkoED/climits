@@ -567,7 +567,13 @@ enum BarGrid {
     // в строку - всё подряд одной строкой обычного размера.
     enum Layout: String, CaseIterable { case rows, blocks, line }
     enum Label: String, CaseIterable { case logo, letters, none }
-    enum Field: String, CaseIterable { case winPct = "wp", winLeft = "wl", weekPct = "kp", weekLeft = "kl" }
+    // «left» - сколько осталось до сброса («2ч 13м»), «clock» - когда
+    // сброс по часам («15:40», у недели - с днём: «пт 15:40»).
+    enum Field: String, CaseIterable {
+        case winPct = "wp", winLeft = "wl", winClock = "wc", weekPct = "kp", weekLeft = "kl", weekClock = "kc"
+        static let window: [Field] = [.winPct, .winLeft, .winClock]
+        static let week: [Field] = [.weekPct, .weekLeft, .weekClock]
+    }
 
     struct Spec: Equatable {
         var layout: Layout = .rows
@@ -633,12 +639,18 @@ enum BarGrid {
             guard let r = b?.resetsAt, r > now else { return "" }
             return Fmt.left(r, now: now)
         }
+        func clock(_ b: Bucket?, day: Bool) -> String {
+            guard let r = b?.resetsAt, r > now else { return "" }
+            return day ? Fmt.clock(r) : Fmt.hhmm(r)
+        }
         func cell(_ f: Field, _ v: Vals, _ g: Int) -> Cell {
             switch f {
             case .winPct: let p = pct(v.win); return Cell(kind: .text(p.0), bucket: p.1, group: g)
             case .weekPct: let p = pct(v.week); return Cell(kind: .text(p.0), bucket: p.1, group: g)
             case .winLeft: return Cell(kind: .text(left(v.win)), bucket: nil, group: g, leading: true)
             case .weekLeft: return Cell(kind: .text(left(v.week)), bucket: nil, group: g, leading: true)
+            case .winClock: return Cell(kind: .text(clock(v.win, day: false)), bucket: nil, group: g, leading: true)
+            case .weekClock: return Cell(kind: .text(clock(v.week, day: true)), bucket: nil, group: g, leading: true)
             }
         }
         func label(_ v: Vals, _ g: Int, spans: Bool = false) -> Cell? {
@@ -672,8 +684,8 @@ enum BarGrid {
             return [row]
         case .blocks:
             // Окно сверху, неделя снизу; процент и время окна - одной клеткой.
-            let winF = fields.filter { $0 == .winPct || $0 == .winLeft }
-            let weekF = fields.filter { $0 == .weekPct || $0 == .weekLeft }
+            let winF = fields.filter { Field.window.contains($0) }
+            let weekF = fields.filter { Field.week.contains($0) }
             var top: [Cell] = [], bottom: [Cell] = []
             for (g, v) in vals.enumerated() {
                 func joined(_ fs: [Field], _ b: Bucket?) -> Cell {
@@ -709,7 +721,10 @@ enum BarGrid {
                 if w == nil && k == nil { continue }
             }
             var s = "\(sys.name): " + L("окно \(w?.pct ?? 0)%", "window \(w?.pct ?? 0)%")
-            if let r = w?.resetsAt, r > now { s += L(", сброс через ", ", resets in ") + Fmt.left(r, now: now) }
+            if let r = w?.resetsAt, r > now {
+                s += L(", сброс через ", ", resets in ") + Fmt.left(r, now: now)
+                if spec.fields.contains(.winClock) { s += L(", в ", " at ") + Fmt.hhmm(r) }
+            }
             s += L(", неделя \(k?.pct ?? 0)%", ", week \(k?.pct ?? 0)%")
             parts.append(s)
         }
