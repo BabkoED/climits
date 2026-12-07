@@ -13,6 +13,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     // Время последнего замера, записанного в историю: один и тот же снимок
     // приезжает с каждым обходом, а дубль замера исказил бы темп.
     private var lastRecordedAt: Date?
+    // Обход машин в пути (везёт снимок Claude) и опрос, который ждёт его
+    // вместо своего запроса: без этого на холодном старте мак успевал
+    // сходить в связку ключей и зажечь «нет входа» до прихода снимка.
+    private var remoteScanInFlight = false
+    private var claudeWaitsScan = false
+    // Последний обход шёл без цифр Claude, и окна денег взяты наугад
+    // («сейчас минус 5 часов»): с первыми цифрами его надо повторить.
+    private var windowsGuessed = false
     private var lastError: String?
     // Последняя ошибка лечится входом в Claude Code (1.23.0): тогда вверху
     // меню красная строка и кнопки «Войти в терминале» / «Скопировать
@@ -205,6 +213,20 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             updateTitle()
             return
         }
+        // Обход машин в пути - ждём его снимка, а не идём к Anthropic сами.
+        // Вернётся без годного снимка - сам и спросит (fetchClaudeHere).
+        // Обход не стартовал из-за порога в две минуты - ждать нечего.
+        if remoteScanInFlight {
+            claudeWaitsScan = true
+            refreshLocalSessions()
+            updateTitle()
+            return
+        }
+        fetchClaudeHere(force: force)
+    }
+
+    // Свой запрос лимитов Claude - по входу на этом маке.
+    private func fetchClaudeHere(force: Bool) {
         if inFlight { return }
         inFlight = true
         UsageAPI.shared.fetch(ttl: ttl, force: force) { [weak self] result in
@@ -247,7 +269,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             })
         }
         Notifier.check(u)
-        rescanTranscripts(for: u)
+        rescanTranscripts(for: u, force: windowsGuessed)
     }
 
     // Свои сессии - десяток файлов по полкилобайта в ~/.claude/sessions.
@@ -310,7 +332,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         if Prefs.showHistory { cutoffs.append(burnStart) }
 
         scanning = true
+        windowsGuessed = (u == nil)
         let targets = Prefs.remoteTargets()
+        remoteScanInFlight = !targets.isEmpty
         DispatchQueue.global(qos: .utility).async { [weak self] in
             // Разбивка по проектам - за НЕДЕЛЬНОЕ окно (в списке границ
             // оно второе). Пятичасовое на этот вопрос не отвечает: в нём
@@ -390,6 +414,19 @@ final class MenuBarController: NSObject, NSMenuDelegate {
                 guard let self = self else { return }
                 self.scanning = false
                 self.lastScan = Date()
+                self.remoteScanInFlight = false
+                let waited = self.claudeWaitsScan
+                self.claudeWaitsScan = false
+                defer {
+                    // Опрос ждал этот обход, а годного снимка нет - свой запрос.
+                    if waited, !ClaudeSource.fresh(self.claudeRemote?.usage) {
+                        self.fetchClaudeHere(force: false)
+                    }
+                    // Окна были наугад, а цифры уже есть - пересчитать сразу.
+                    if self.windowsGuessed, let u = self.usage {
+                        self.rescanTranscripts(for: u, force: true)
+                    }
+                }
                 self.machines = machines
                 self.remoteErrors = errs
                 self.remoteSessions = remoteSessions
