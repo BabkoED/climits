@@ -135,6 +135,37 @@ enum CodexUsageParser {
         let plan: String?
     }
 
+    // Роль окна - по его длине, а не по месту в ответе (1.25.2). На тарифе
+    // self_serve_business_prolite (07.12.2026) Codex прислал одно окно - и
+    // это неделя, в поле primary, а secondary пуст. По месту неделя вставала
+    // в колонку пятичасового окна, под окно Claude, а колонка недели
+    // пустовала. Ключ codex_secondary - всегда неделя, codex_primary -
+    // всегда короткое окно: по ним строится трей, темп и уведомления.
+    // Два окна - как раньше по месту: их роли ответ уже разводит сам.
+    static func roles(_ p: [String: Any]?, _ s: [String: Any]?) -> (win: [String: Any]?, week: [String: Any]?) {
+        func long(_ w: [String: Any]) -> Bool? {
+            guard let sec = jsonNumber(w["limit_window_seconds"]) else { return nil }
+            return sec >= 6 * 86400
+        }
+        if let p = p, s == nil, long(p) == true { return (nil, p) }
+        if let s = s, p == nil, long(s) == false { return (s, nil) }
+        return (p, s)
+    }
+
+    // Тариф словом: «team» - «Team», «self_serve_business_prolite» -
+    // «Business Prolite». Приставка self_serve_ - способ оплаты, а не
+    // тариф, и в шапке карточки только съедала бы место. Слова не
+    // сочиняем: только снимаем приставку и разбиваем по подчёркиванию.
+    static func planName(_ raw: String) -> String {
+        var t = raw
+        for pre in ["self_serve_", "self-serve-"] where t.lowercased().hasPrefix(pre) {
+            t = String(t.dropFirst(pre.count))
+        }
+        let words = t.split(whereSeparator: { $0 == "_" || $0 == "-" || $0 == " " })
+            .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+        return words.isEmpty ? raw : words.joined(separator: " ")
+    }
+
     static func parse(_ data: Data, at now: Date = Date()) -> Answer? {
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
         return parse(root: root, body: String(data: data, encoding: .utf8) ?? "", at: now)
@@ -190,9 +221,11 @@ enum CodexUsageParser {
     static func parse(root: [String: Any], body: String, at now: Date) -> Answer? {
         var buckets: [Bucket] = []
         let rl = root["rate_limit"] as? [String: Any]
-        if let b = bucket(rl?["primary_window"] as? [String: Any], key: "codex_primary",
+        let (winW, weekW) = roles(rl?["primary_window"] as? [String: Any],
+                                  rl?["secondary_window"] as? [String: Any])
+        if let b = bucket(winW, key: "codex_primary",
                           prefix: "Codex, ", rank: 0, scoped: false, now: now) { buckets.append(b) }
-        if let b = bucket(rl?["secondary_window"] as? [String: Any], key: "codex_secondary",
+        if let b = bucket(weekW, key: "codex_secondary",
                           prefix: "Codex, ", rank: 1, scoped: false, now: now) { buckets.append(b) }
         // Лимиты по моделям (GPT-5.3-Codex-Spark и подобные). Битый элемент
         // выпадает сам, соседей не трогает.

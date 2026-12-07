@@ -882,7 +882,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
             ])
             out.append(i)
         }
-        let plan = api.plan.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? ""
+        let plan = api.plan.map { CodexUsageParser.planName($0) } ?? ""
         guard let u = api.usage else {
             let why = api.lastError ?? L("загружаю\u{2026}", "loading\u{2026}")
             out.append(cards ? cardItem(HeaderCardView(HeaderCard(title: "Codex", right: plan, sub: why,
@@ -1632,7 +1632,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
          "additional_rate_limits":[{"limit_name":"GPT-5.3-Codex-Spark","rate_limit":{
           "primary_window":{"used_percent":12,"reset_at":\(Int(Date().timeIntervalSince1970) + 3 * 3600),"limit_window_seconds":18000}}}]}
         """
-        if let a = CodexUsageParser.parse(Data(cx.utf8)) {
+        // Тариф с одной неделей (1.25.2) - своим кадром: так пришло у
+        // Антона 07.12.2026, неделя в primary, secondary пуст.
+        let cxWeek = """
+        {"plan_type":"self_serve_business_prolite","rate_limit":{
+          "primary_window":{"used_percent":69,"reset_at":\(Int(Date().timeIntervalSince1970) + 4 * 86400),"limit_window_seconds":604800}}}
+        """
+        let cxOnlyWeek = ProcessInfo.processInfo.environment["CLIMITS_UI_SHOT_CXWEEK"] == "1"
+        if let a = CodexUsageParser.parse(Data((cxOnlyWeek ? cxWeek : cx).utf8)) {
             // Источник - машина (1.24.0): так Codex живёт у Антона, и в
             // кадре видна подпись «mono · ход только что».
             CodexAPI.shared.injectForShot(a.usage, plan: a.plan, source: "mono")

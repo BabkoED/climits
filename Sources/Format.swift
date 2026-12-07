@@ -378,9 +378,11 @@ enum BarTitle {
         if parts.count > 2 {
             parts = [parts[0], parts[1...].joined(separator: " \u{00B7} ")]
         }
+        // Неделя Codex уже стоит в шаблоне - {cx} её не повторяет.
+        let cxWeekShown = template.contains("{cx7d")
         var out = parts.map {
             renderOne($0, usage: usage, money: money, tokens: tokens,
-                      sessions: sessions, iconGlyph: iconGlyph)
+                      sessions: sessions, iconGlyph: iconGlyph, cxWeekShown: cxWeekShown)
         }.filter { !$0.isEmpty }
         if out.isEmpty { out = ["\(usage.worst?.short ?? "") \(usage.worst?.pct ?? 0)%"] }
         // Честный признак несвежих цифр. stale задаёт трей: после ошибки
@@ -414,7 +416,7 @@ enum BarTitle {
     private static func renderOne(_ template: String, usage: Usage,
                                   money: MoneyView?, tokens: TokensView?,
                                   sessions: SessionSummary?,
-                                  iconGlyph: String?) -> String {
+                                  iconGlyph: String?, cxWeekShown: Bool = false) -> String {
         var s = template
 
         func put(_ macro: String, _ value: String) {
@@ -503,10 +505,15 @@ enum BarTitle {
         }
         let cxWin = codex?.bucket("codex_primary")
         let cxWeek = codex?.bucket("codex_secondary")
-        put("{cx.left}", cxLeft(cxWin))
+        // Только неделя (тариф без пятичасового окна, 07.12.2026): в строке
+        // из одного {cx} Codex иначе пропал бы из трея целиком. Неделя
+        // встаёт на его место с меткой «7д» - как {7d} у Claude рядом.
+        let cxOnlyWeek = cxWin == nil && cxWeek != nil && !cxWeekShown
+        put("{cx.left}", cxLeft(cxOnlyWeek ? cxWeek : cxWin))
         put("{cx7d.left}", cxLeft(cxWeek))
         put("{cx7d}", cxPct(cxWeek))
-        put("{cx}", cxPct(cxWin))
+        put("{cx}", cxOnlyWeek ? cxPct(cxWeek).replacingOccurrences(of: "Cx ", with: "Cx \(cxWeek!.short) ")
+                               : cxPct(cxWin))
 
         let e = usage.extra
         put("{extra}", (e.enabled && e.usedMinor != nil) ? e.usedText : "")
@@ -608,6 +615,10 @@ enum BarGrid {
         let win: Bucket?
         let week: Bucket?
         let stale: Bool
+        // Окна нет вовсе, а не «не пришло» (тариф Codex с одной неделей,
+        // 07.12.2026): клетки окна пустые, без «–», и неделя стоит в своей
+        // колонке - под неделей Claude.
+        var noWin = false
     }
 
     // nil - показывать нечего. Codex без цифр выпадает, Claude остаётся.
@@ -623,7 +634,14 @@ enum BarGrid {
                                  week: claude.bucket("seven_day"), stale: stale))
             case .codex:
                 let w = codex?.bucket("codex_primary"), k = codex?.bucket("codex_secondary")
-                if w != nil || k != nil { vals.append(Vals(system: .codex, win: w, week: k, stale: codexStale)) }
+                guard w != nil || k != nil else { break }
+                if w == nil, spec.fields.contains(where: { Field.week.contains($0) }) {
+                    vals.append(Vals(system: .codex, win: nil, week: k, stale: codexStale, noWin: true))
+                } else {
+                    // Колонок недели в строке нет - одна неделя Codex встаёт
+                    // в колонки окна, иначе его строка была бы пустой.
+                    vals.append(Vals(system: .codex, win: w ?? k, week: k, stale: codexStale))
+                }
             }
         }
         guard !vals.isEmpty else { return nil }
@@ -644,6 +662,7 @@ enum BarGrid {
             return day ? Fmt.clock(r) : Fmt.hhmm(r)
         }
         func cell(_ f: Field, _ v: Vals, _ g: Int) -> Cell {
+            if v.noWin, Field.window.contains(f) { return Cell(kind: .text(""), group: g, leading: f != .winPct) }
             switch f {
             case .winPct: let p = pct(v.win); return Cell(kind: .text(p.0), bucket: p.1, group: g)
             case .weekPct: let p = pct(v.week); return Cell(kind: .text(p.0), bucket: p.1, group: g)
@@ -677,7 +696,9 @@ enum BarGrid {
         case .line:
             var row: [Cell] = []
             for (g, v) in vals.enumerated() {
-                var part = (label(v, g).map { [$0] } ?? []) + fields.map { cell($0, v, g) }
+                // В строку пустые клетки окна дали бы дыру посреди строки.
+                var part = (label(v, g).map { [$0] } ?? [])
+                    + fields.filter { !(v.noWin && Field.window.contains($0)) }.map { cell($0, v, g) }
                 markStale(&part, v)
                 row += part
             }
@@ -720,12 +741,17 @@ enum BarGrid {
                 w = codex?.bucket("codex_primary"); k = codex?.bucket("codex_secondary")
                 if w == nil && k == nil { continue }
             }
-            var s = "\(sys.name): " + L("окно \(w?.pct ?? 0)%", "window \(w?.pct ?? 0)%")
-            if let r = w?.resetsAt, r > now {
-                s += L(", сброс через ", ", resets in ") + Fmt.left(r, now: now)
-                if spec.fields.contains(.winClock) { s += L(", в ", " at ") + Fmt.hhmm(r) }
+            var s = "\(sys.name): "
+            // Окна нет (Codex с одной неделей) - про окно молчим, а не «0%».
+            if w != nil || k == nil {
+                s += L("окно \(w?.pct ?? 0)%", "window \(w?.pct ?? 0)%")
+                if let r = w?.resetsAt, r > now {
+                    s += L(", сброс через ", ", resets in ") + Fmt.left(r, now: now)
+                    if spec.fields.contains(.winClock) { s += L(", в ", " at ") + Fmt.hhmm(r) }
+                }
+                s += ", "
             }
-            s += L(", неделя \(k?.pct ?? 0)%", ", week \(k?.pct ?? 0)%")
+            s += L("неделя \(k?.pct ?? 0)%", "week \(k?.pct ?? 0)%")
             parts.append(s)
         }
         return parts.joined(separator: " \u{00B7} ")

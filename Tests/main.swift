@@ -2278,6 +2278,22 @@ let rxPick = CodexUsageParser.freshest([(label: "vps7", answer: rx!),
 check("Codex с машин: берётся самый свежий снимок", rxPick?.label, "mono")
 check("Codex с машин: пусто - ничего", CodexUsageParser.freshest([]) == nil)
 
+// Тариф с одной неделей (1.25.2) - живой снимок обхода моно 07.12.2026:
+// неделя пришла в primary, secondary пуст. Роль - по длине окна.
+let wkObj: [String: Any] = ["at": 1796645569.224, "plan": "self_serve_business_prolite",
+    "primary": ["used_percent": 0.0, "window_minutes": 10080, "resets_at": 1797250368]]
+let wk = CodexUsageParser.remote(wkObj, now: rxNow)
+check("Codex одна неделя: встала неделей", wk?.usage.bucket("codex_secondary")?.long, L("Codex, неделя", "Codex, week"))
+check("Codex одна неделя: окна нет", wk?.usage.bucket("codex_primary") == nil)
+check("Codex одна неделя: сброс недели", wk?.usage.bucket("codex_secondary")?.resetsAt?.timeIntervalSince1970 ?? 0, 1797250368)
+check("Codex одно короткое окно в secondary - окном",
+      CodexUsageParser.remote(["at": 1.0, "secondary": ["used_percent": 5.0, "window_minutes": 300,
+                                                         "resets_at": 4000000000.0]], now: rxNow)?
+        .usage.bucket("codex_primary")?.pct ?? -1, 5)
+check("Codex два окна - по месту, как раньше", rx?.usage.bucket("codex_secondary")?.pct ?? -1, 54)
+check("Codex тариф: приставка оплаты снята", CodexUsageParser.planName("self_serve_business_prolite"), "Business Prolite")
+check("Codex тариф: одно слово", CodexUsageParser.planName("team"), "Team")
+
 // --- Claude с удалённой машины (1.24.0) -----------------------------------
 // Форма тела - как в ответе API на 06.12.2026: limits и окна верхнего уровня.
 let clNow = Date(timeIntervalSince1970: 1796600000)
@@ -2377,6 +2393,35 @@ check("конструктор: на слух",
       BarGrid.spoken(gSpec, claude: gClaude, codex: gCodex, now: gNow),
       L("Claude: окно 57%, сброс через \(g2), неделя 13% \u{00B7} Codex: окно 34%, сброс через \(g3), неделя 61%",
         "Claude: window 57%, resets in \(g2), week 13% \u{00B7} Codex: window 34%, resets in \(g3), week 61%"))
+// Codex с одной неделей (1.25.2): неделя под неделей Claude, окно пустое.
+let gWeek = CodexUsageParser.remote([
+    "at": 1796599000.0, "plan": "self_serve_business_prolite",
+    "primary": ["used_percent": 69.0, "window_minutes": 10080, "resets_at": 4000000000.0],
+], now: gNow)!.usage
+gSpec = BarGrid.Spec()
+check("конструктор: Codex одна неделя - под неделей Claude, без «–»",
+      gText(BarGrid.grid(gSpec, claude: gClaude, codex: gWeek, stale: false, now: gNow)),
+      "[claude] 57% \(g2) 13% / [codex]   69%")
+check("конструктор: Codex одна неделя - несвежая, «~» у недели",
+      gText(BarGrid.grid(gSpec, claude: gClaude, codex: gWeek, stale: false, codexStale: true, now: gNow)),
+      "[claude] 57% \(g2) 13% / [codex]   69%~")
+gSpec.layout = .blocks
+check("конструктор: блоки - неделя Codex снизу, сверху пусто",
+      gText(BarGrid.grid(gSpec, claude: gClaude, codex: gWeek, stale: false, now: gNow)),
+      "[claude] 57% \(g2) [codex]  / _ 13% _ 69%")
+gSpec.layout = .line
+check("конструктор: в строку - без дыры от окна",
+      gText(BarGrid.grid(gSpec, claude: gClaude, codex: gWeek, stale: false, now: gNow)),
+      "[claude] 57% \(g2) 13% [codex] 69%")
+gSpec = BarGrid.Spec(); gSpec.fields = [.winPct]
+check("конструктор: колонок недели нет - неделя Codex в колонке окна",
+      gText(BarGrid.grid(gSpec, claude: gClaude, codex: gWeek, stale: false, now: gNow)),
+      "[claude] 57% / [codex] 69%")
+gSpec = BarGrid.Spec()
+check("конструктор: на слух - Codex без окна",
+      BarGrid.spoken(gSpec, claude: gClaude, codex: gWeek, now: gNow),
+      L("Claude: окно 57%, сброс через \(g2), неделя 13% \u{00B7} Codex: неделя 69%",
+        "Claude: window 57%, resets in \(g2), week 13% \u{00B7} Codex: week 69%"))
 // Часы сброса: окно - время, неделя - день и время.
 let gClk = Fmt.hhmm(gNow.addingTimeInterval(2 * 3600)), gCxClk = Fmt.hhmm(gNow.addingTimeInterval(3 * 3600))
 var gClock = BarGrid.Spec(); gClock.fields = [.winPct, .winClock]
@@ -2451,6 +2496,13 @@ check("Codex в трее: «Cx 54%» во второй", cxLines.last?.hasSuffix
 BarTitle.codex = rxReset?.usage
 check("Codex в трее: сброс прошёл - 0%",
       BarTitle.render("{cx}", usage: a, stale: false), "Cx 0%")
+BarTitle.codex = CodexUsageParser.remote(["at": 1.0, "plan": "self_serve_business_prolite",
+    "primary": ["used_percent": 69.0, "window_minutes": 10080, "resets_at": 4000500000]])?.usage
+check("Codex в трее: одна неделя в строке с {cx} - «Cx 7д 69%»",
+      BarTitle.render("{5h} \u{00B7} {cx}", usage: a, stale: false).hasSuffix(L("Cx 7д 69%", "Cx 7d 69%")))
+let wkLines = BarTitle.lines("{5h} \u{00B7} {cx}{br}{7d} \u{00B7} {cx7d}", usage: a, stale: false)
+check("Codex в трее: стопка - неделя только во второй строке",
+      !(wkLines.first?.contains("Cx") ?? true) && (wkLines.last?.hasSuffix("Cx 69%") ?? false))
 BarTitle.codex = nil
 check("Codex в трее: нет цифр - кусок схлопнут без «·»",
       BarTitle.render("{5h} \u{00B7} {cx}", usage: a, stale: false), BarTitle.render("{5h}", usage: a, stale: false))
