@@ -40,9 +40,9 @@ enum Fmt {
     // Дробь ОТБРАСЫВАЕТСЯ, а не округляется: это остаток, и завышать его
     // нельзя. «1м» при 119 секундах - правда с запасом в свою пользу,
     // «2м» - обещание минуты, которой нет.
-    static func left(_ date: Date?) -> String {
+    static func left(_ date: Date?, now: Date = Date()) -> String {
         guard let d = date else { return "\u{2014}" }
-        let secs = Int(d.timeIntervalSinceNow)
+        let secs = Int(d.timeIntervalSince(now))
         // Сброс уже прошёл - времени не осталось, и это ноль, а не «около
         // минуты». Бывает на несвежих цифрах: после ошибки запроса трей
         // держал «23% ~1м» сутками (ревью 09.10.2026).
@@ -551,57 +551,195 @@ enum BarTitle {
     }
 }
 
-// Строка меню по системам (1.25.0): Claude над Codex, слева окно, справа
-// неделя - «Cl 57% 13%» над «Cx 34% 61%». Слово Антона 07.12.2026: «чтобы я
-// видел кратко лимиты пятичасовые и недельные по каждой системе». Шаблоном
-// это не собрать: колонки должны стоять ровно, а чистка шаблона склеивает
-// любые пробелы и табуляции в один. Поэтому - своя раскладка, а рисует её
-// BarImage.grid. Время до сброса сюда не идёт намеренно: оно в меню, а в
-// строке меню кратко.
+// Строка меню по системам (1.25.0) - конструктор. Слово Антона 07.12.2026:
+// «чтобы я видел кратко лимиты пятичасовые и недельные по каждой системе»,
+// затем «не cx/cl, а логотипы», «позволь настраивать отображаемое все»,
+// «важно видеть время до сброса пятичасового лимита». Шаблоном это не
+// собрать: колонки должны стоять ровно, а чистка шаблона склеивает любые
+// пробелы в один. Поэтому здесь - сетка клеток, а рисует её BarImage.grid.
 enum BarGrid {
+    enum System: String, CaseIterable {
+        case claude, codex
+        var letters: String { return self == .claude ? "Cl" : "Cx" }
+        var name: String { return self == .claude ? "Claude" : "Codex" }
+    }
+    // Строки - система на строку; блоки - системы рядом, окно над неделей;
+    // в строку - всё подряд одной строкой обычного размера.
+    enum Layout: String, CaseIterable { case rows, blocks, line }
+    enum Label: String, CaseIterable { case logo, letters, none }
+    enum Field: String, CaseIterable { case winPct = "wp", winLeft = "wl", weekPct = "kp", weekLeft = "kl" }
+
+    struct Spec: Equatable {
+        var layout: Layout = .rows
+        var label: Label = .logo
+        var fields: [Field] = [.winPct, .winLeft, .weekPct]
+        var order: [System] = [.claude, .codex]
+    }
+
+    enum Kind: Equatable { case text(String), logo(System), letters(String), empty }
     struct Cell {
-        let text: String
-        // По чему красить: ноль после сброса и пустая клетка - без цвета.
-        let bucket: Bucket?
-    }
-    struct Row {
-        let label: String
-        let cells: [Cell]
-    }
-
-    // nil - Codex в строку не просили или цифр его нет: тогда строка меню
-    // прежняя, по шаблону, и одной системе сетка ни к чему.
-    // codexStale - у Codex своя несвежесть: машина давно молчит или запрос
-    // не прошёл. Без неё «Cx 34%» висел бы как живой, когда моно молчит.
-    static func rows(claude: Usage, codex: Usage?, stale: Bool, codexStale: Bool = false,
-                     now: Date = Date()) -> [Row]? {
-        guard let cx = codex else { return nil }
-        let cxWin = cx.bucket("codex_primary")
-        let cxWeek = cx.bucket("codex_secondary")
-        guard cxWin != nil || cxWeek != nil else { return nil }
-        func cell(_ b: Bucket?) -> Cell {
-            guard let b = b else { return Cell(text: "\u{2013}", bucket: nil) }
-            // Сброс уже прошёл, а снимок прежний - это ноль, а не «97%».
-            if let r = b.resetsAt, r <= now { return Cell(text: "0%", bucket: nil) }
-            return Cell(text: "\(b.pct)%", bucket: b)
+        var kind: Kind
+        // По чему красить: ноль после сброса и время - по своему окну.
+        var bucket: Bucket? = nil
+        // Номер системы: между системами зазор шире, чем внутри.
+        var group: Int = 0
+        // Знак во всю высоту двух строк (раскладка «блоки»).
+        var spans = false
+        // Время - к левому краю колонки, проценты - к правому: разряды
+        // процентов встают друг под другом.
+        var leading = false
+        var text: String {
+            switch kind {
+            case .text(let s), .letters(let s): return s
+            default: return ""
+            }
         }
-        var cl = [cell(claude.session), cell(claude.bucket("seven_day"))]
-        // Несвежие цифры Claude - тем же «~», что и в строке по шаблону.
-        if stale { cl[1] = Cell(text: cl[1].text + "~", bucket: cl[1].bucket) }
-        var cxCells = [cell(cxWin), cell(cxWeek)]
-        if codexStale { cxCells[1] = Cell(text: cxCells[1].text + "~", bucket: cxCells[1].bucket) }
-        return [Row(label: "Cl", cells: cl), Row(label: "Cx", cells: cxCells)]
+    }
+    typealias Grid = [[Cell]]
+
+    private struct Vals {
+        let system: System
+        let win: Bucket?
+        let week: Bucket?
+        let stale: Bool
     }
 
-    // Для читалки экрана и подсказки при наведении: колонки без заголовков
-    // понятны глазу, но не на слух.
-    static func spoken(_ rows: [Row]) -> String {
-        let names = ["Cl": "Claude", "Cx": "Codex"]
-        return rows.map { r in
-            let w = r.cells.first?.text ?? ""
-            let k = r.cells.count > 1 ? r.cells[1].text : ""
-            return "\(names[r.label] ?? r.label): " + L("окно \(w), неделя \(k)", "window \(w), week \(k)")
-        }.joined(separator: " \u{00B7} ")
+    // nil - показывать нечего. Codex без цифр выпадает, Claude остаётся.
+    // codexStale - у Codex своя несвежесть: машина давно молчит или запрос
+    // не прошёл. Без неё «34%» висел бы как живой, когда моно молчит.
+    static func grid(_ spec: Spec, claude: Usage, codex: Usage?, stale: Bool,
+                     codexStale: Bool = false, now: Date = Date()) -> Grid? {
+        var vals: [Vals] = []
+        for sys in spec.order {
+            switch sys {
+            case .claude:
+                vals.append(Vals(system: .claude, win: claude.session,
+                                 week: claude.bucket("seven_day"), stale: stale))
+            case .codex:
+                let w = codex?.bucket("codex_primary"), k = codex?.bucket("codex_secondary")
+                if w != nil || k != nil { vals.append(Vals(system: .codex, win: w, week: k, stale: codexStale)) }
+            }
+        }
+        guard !vals.isEmpty else { return nil }
+        let fields = spec.fields.isEmpty ? [Field.winPct] : spec.fields
+
+        func pct(_ b: Bucket?) -> (String, Bucket?) {
+            guard let b = b else { return ("\u{2013}", nil) }
+            // Сброс уже прошёл, а снимок прежний - это ноль, а не «97%».
+            if let r = b.resetsAt, r <= now { return ("0%", nil) }
+            return ("\(b.pct)%", b)
+        }
+        func left(_ b: Bucket?) -> String {
+            guard let r = b?.resetsAt, r > now else { return "" }
+            return Fmt.left(r, now: now)
+        }
+        func cell(_ f: Field, _ v: Vals, _ g: Int) -> Cell {
+            switch f {
+            case .winPct: let p = pct(v.win); return Cell(kind: .text(p.0), bucket: p.1, group: g)
+            case .weekPct: let p = pct(v.week); return Cell(kind: .text(p.0), bucket: p.1, group: g)
+            case .winLeft: return Cell(kind: .text(left(v.win)), bucket: nil, group: g, leading: true)
+            case .weekLeft: return Cell(kind: .text(left(v.week)), bucket: nil, group: g, leading: true)
+            }
+        }
+        func label(_ v: Vals, _ g: Int, spans: Bool = false) -> Cell? {
+            switch spec.label {
+            case .logo: return Cell(kind: .logo(v.system), group: g, spans: spans)
+            case .letters: return Cell(kind: .letters(v.system.letters), group: g, spans: spans)
+            case .none: return nil
+            }
+        }
+        // Несвежие цифры - «~» у последнего непустого куска своей системы.
+        func markStale(_ cells: inout [Cell], _ v: Vals) {
+            guard v.stale, let i = cells.lastIndex(where: { if case .text(let t) = $0.kind { return !t.isEmpty }; return false })
+            else { return }
+            cells[i].kind = .text(cells[i].text + "~")
+        }
+
+        switch spec.layout {
+        case .rows:
+            return vals.enumerated().map { g, v in
+                var row = (label(v, 0).map { [$0] } ?? []) + fields.map { cell($0, v, 0) }
+                markStale(&row, v)
+                return row
+            }
+        case .line:
+            var row: [Cell] = []
+            for (g, v) in vals.enumerated() {
+                var part = (label(v, g).map { [$0] } ?? []) + fields.map { cell($0, v, g) }
+                markStale(&part, v)
+                row += part
+            }
+            return [row]
+        case .blocks:
+            // Окно сверху, неделя снизу; процент и время окна - одной клеткой.
+            let winF = fields.filter { $0 == .winPct || $0 == .winLeft }
+            let weekF = fields.filter { $0 == .weekPct || $0 == .weekLeft }
+            var top: [Cell] = [], bottom: [Cell] = []
+            for (g, v) in vals.enumerated() {
+                func joined(_ fs: [Field], _ b: Bucket?) -> Cell {
+                    let t = fs.map { cell($0, v, g).text }.filter { !$0.isEmpty }.joined(separator: " ")
+                    return Cell(kind: .text(t), bucket: fs.contains(.winPct) || fs.contains(.weekPct) ? pct(b).1 : nil,
+                                group: g)
+                }
+                var t = joined(winF.isEmpty ? weekF : winF, winF.isEmpty ? v.week : v.win)
+                var k = winF.isEmpty ? Cell(kind: .text(""), group: g) : joined(weekF, v.week)
+                if v.stale {
+                    if !k.text.isEmpty { k.kind = .text(k.text + "~") } else { t.kind = .text(t.text + "~") }
+                }
+                if let l = label(v, g, spans: true) {
+                    top.append(l)
+                    bottom.append(Cell(kind: .empty, group: g))
+                }
+                top.append(t)
+                bottom.append(k)
+            }
+            let anyBottom = bottom.contains { !$0.text.isEmpty }
+            return anyBottom ? [top, bottom] : [top.map { var c = $0; c.spans = false; return c }]
+        }
+    }
+
+    // Для читалки экрана и подсказки при наведении.
+    static func spoken(_ spec: Spec, claude: Usage, codex: Usage?, now: Date = Date()) -> String {
+        var parts: [String] = []
+        for sys in spec.order {
+            let w: Bucket?, k: Bucket?
+            if sys == .claude { w = claude.session; k = claude.bucket("seven_day") }
+            else {
+                w = codex?.bucket("codex_primary"); k = codex?.bucket("codex_secondary")
+                if w == nil && k == nil { continue }
+            }
+            var s = "\(sys.name): " + L("окно \(w?.pct ?? 0)%", "window \(w?.pct ?? 0)%")
+            if let r = w?.resetsAt, r > now { s += L(", сброс через ", ", resets in ") + Fmt.left(r, now: now) }
+            s += L(", неделя \(k?.pct ?? 0)%", ", week \(k?.pct ?? 0)%")
+            parts.append(s)
+        }
+        return parts.joined(separator: " \u{00B7} ")
+    }
+
+    // Настройка строкой: «rows|logo|wp,wl,kp|claude,codex». Одна строка в
+    // UserDefaults - и чужое старое значение не ломает разбор: непонятный
+    // кусок берётся по умолчанию.
+    static func encode(_ s: Spec) -> String {
+        return [s.layout.rawValue, s.label.rawValue,
+                s.fields.map { $0.rawValue }.joined(separator: ","),
+                s.order.map { $0.rawValue }.joined(separator: ",")].joined(separator: "|")
+    }
+    static func decode(_ raw: String) -> Spec {
+        var s = Spec()
+        let p = raw.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
+        if p.count > 0, let l = Layout(rawValue: p[0]) { s.layout = l }
+        if p.count > 1, let l = Label(rawValue: p[1]) { s.label = l }
+        if p.count > 2 {
+            let f = p[2].split(separator: ",").compactMap { Field(rawValue: String($0)) }
+            if !f.isEmpty { s.fields = Field.allCases.filter { f.contains($0) } }
+        }
+        if p.count > 3 {
+            var o: [System] = []
+            for x in p[3].split(separator: ",") { if let y = System(rawValue: String(x)), !o.contains(y) { o.append(y) } }
+            for y in System.allCases where !o.contains(y) { o.append(y) }
+            s.order = o
+        }
+        return s
     }
 }
 

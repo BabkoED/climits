@@ -481,6 +481,19 @@ struct Prefs {
     static var barBySystem: Bool {
         get { bool("barBySystem", true) } set { d.set(newValue, forKey: "barBySystem") } }
 
+    // Конструктор строки по системам: раскладка, подпись, поля, порядок.
+    // По умолчанию - знаки, процент окна со временем до сброса и неделя
+    // (Антон 07.12.2026: «важно видеть время до сброса пятичасового»).
+    static var gridSpec: BarGrid.Spec {
+        get { BarGrid.decode(str("gridSpec", BarGrid.encode(BarGrid.Spec()))) }
+        set { d.set(BarGrid.encode(newValue), forKey: "gridSpec") } }
+
+    // Кольцо слева от сетки - самый нагруженный лимит Claude, включая
+    // модели, которых в сетке нет (Opus за неделю). Выключено: рядом со
+    // знаками систем оно третий значок подряд.
+    static var gridRing: Bool {
+        get { bool("gridRing", false) } set { d.set(newValue, forKey: "gridRing") } }
+
     // Куски Codex дописываются к любой строке - и к собранной галочками,
     // и к своему формату, если в нём их ещё нет. Стопка: окно Codex к окну
     // Claude, неделя к неделе - столбики читаются парами. Одна строка -

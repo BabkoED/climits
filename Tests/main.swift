@@ -2313,34 +2313,83 @@ if case .success(let r) = clAns {
 
 // --- Строка меню по системам (1.25.0) -------------------------------------
 let gNow = Date(timeIntervalSince1970: 1796600000)
-let gClaude = UsageParser.parse(body: #"{"five_hour":{"utilization":57.0,"resets_at":"2030-01-01T00:00:00+00:00"},"seven_day":{"utilization":13.0,"resets_at":"2030-01-05T00:00:00+00:00"}}"#,
+let gClaude = UsageParser.parse(body: #"{"five_hour":{"utilization":57.0,"resets_at":"2026-12-07T01:33:20+00:00"},"seven_day":{"utilization":13.0,"resets_at":"2030-01-05T00:00:00+00:00"}}"#,
                                 fetchedAt: gNow, isStale: false)!
 let gCodex = CodexUsageParser.remote([
     "at": 1796599000.0, "plan": "plus",
-    "primary": ["used_percent": 34.0, "window_minutes": 300, "resets_at": 4000000000.0],
+    "primary": ["used_percent": 34.0, "window_minutes": 300, "resets_at": 1796600000.0 + 3 * 3600],
     "secondary": ["used_percent": 61.0, "window_minutes": 10080, "resets_at": 4000000000.0],
 ], now: gNow)!.usage
-let gRows = BarGrid.rows(claude: gClaude, codex: gCodex, stale: false, now: gNow)
-check("по системам: две строки", gRows?.count ?? 0, 2)
-check("по системам: Claude - окно и неделя", gRows?[0].cells.map { $0.text }.joined(separator: " ") ?? "", "57% 13%")
-check("по системам: Codex - окно и неделя", gRows?[1].cells.map { $0.text }.joined(separator: " ") ?? "", "34% 61%")
-check("по системам: подписи", gRows?.map { $0.label }.joined(separator: "/") ?? "", "Cl/Cx")
-check("по системам: без Codex - прежняя строка", BarGrid.rows(claude: gClaude, codex: nil, stale: false) == nil)
-let gStale = BarGrid.rows(claude: gClaude, codex: gCodex, stale: true, now: gNow)
-check("по системам: несвежий Claude - «~» у его недели", gStale?[0].cells[1].text ?? "", "13%~")
-check("по системам: Codex «~» не получает", gStale?[1].cells[1].text ?? "", "61%")
-let gCxStale = BarGrid.rows(claude: gClaude, codex: gCodex, stale: false, codexStale: true, now: gNow)
-check("по системам: моно молчит - «~» у недели Codex", gCxStale?[1].cells[1].text ?? "", "61%~")
-check("по системам: несвежий Codex не метит Claude", gCxStale?[0].cells[1].text ?? "", "13%")
+let g2 = L("2ч 00м", "2h 00m"), g3 = L("3ч 00м", "3h 00m")
+func gText(_ g: BarGrid.Grid?) -> String {
+    return (g ?? []).map { row in row.map { c -> String in
+        switch c.kind {
+        case .logo(let s): return "[" + s.rawValue + "]"
+        case .empty: return "_"
+        default: return c.text
+        }
+    }.joined(separator: " ") }.joined(separator: " / ")
+}
+var gSpec = BarGrid.Spec()
+check("конструктор: по умолчанию строки, знак, окно со временем и неделя",
+      gText(BarGrid.grid(gSpec, claude: gClaude, codex: gCodex, stale: false, now: gNow)),
+      "[claude] 57% \(g2) 13% / [codex] 34% \(g3) 61%")
+gSpec.label = .letters
+check("конструктор: буквами", gText(BarGrid.grid(gSpec, claude: gClaude, codex: gCodex, stale: false, now: gNow)),
+      "Cl 57% \(g2) 13% / Cx 34% \(g3) 61%")
+gSpec.label = .none; gSpec.fields = [.winPct, .weekPct]
+check("конструктор: без подписи и без времени",
+      gText(BarGrid.grid(gSpec, claude: gClaude, codex: gCodex, stale: false, now: gNow)), "57% 13% / 34% 61%")
+gSpec = BarGrid.Spec(); gSpec.layout = .blocks
+check("конструктор: блоки - окно над неделей, системы рядом",
+      gText(BarGrid.grid(gSpec, claude: gClaude, codex: gCodex, stale: false, now: gNow)),
+      "[claude] 57% \(g2) [codex] 34% \(g3) / _ 13% _ 61%")
+check("конструктор: блоки - знак во всю высоту",
+      BarGrid.grid(gSpec, claude: gClaude, codex: gCodex, stale: false, now: gNow)?[0][0].spans ?? false)
+gSpec.layout = .line
+check("конструктор: в строку", gText(BarGrid.grid(gSpec, claude: gClaude, codex: gCodex, stale: false, now: gNow)),
+      "[claude] 57% \(g2) 13% [codex] 34% \(g3) 61%")
+check("конструктор: в строку - вторая система отдельной группой",
+      BarGrid.grid(gSpec, claude: gClaude, codex: gCodex, stale: false, now: gNow)?[0][4].group ?? 0, 1)
+gSpec = BarGrid.Spec(); gSpec.order = [.codex, .claude]
+check("конструктор: Codex первым", gText(BarGrid.grid(gSpec, claude: gClaude, codex: gCodex, stale: false, now: gNow)),
+      "[codex] 34% \(g3) 61% / [claude] 57% \(g2) 13%")
+gSpec = BarGrid.Spec()
+check("конструктор: без цифр Codex - один Claude",
+      gText(BarGrid.grid(gSpec, claude: gClaude, codex: nil, stale: false, now: gNow)), "[claude] 57% \(g2) 13%")
+check("конструктор: несвежий Claude - «~» у его последнего куска",
+      gText(BarGrid.grid(gSpec, claude: gClaude, codex: gCodex, stale: true, now: gNow)),
+      "[claude] 57% \(g2) 13%~ / [codex] 34% \(g3) 61%")
+check("конструктор: моно молчит - «~» у Codex, Claude чист",
+      gText(BarGrid.grid(gSpec, claude: gClaude, codex: gCodex, stale: false, codexStale: true, now: gNow)),
+      "[claude] 57% \(g2) 13% / [codex] 34% \(g3) 61%~")
 let gReset = CodexUsageParser.remote([
     "at": 1796599000.0,
     "primary": ["used_percent": 97.0, "window_minutes": 300, "resets_at": 1796599500.0],
     "secondary": ["used_percent": 61.0, "window_minutes": 10080, "resets_at": 4000000000.0],
 ], now: gNow)!.usage
-let gResetRows = BarGrid.rows(claude: gClaude, codex: gReset, stale: false, now: gNow)
-check("по системам: сброс прошёл - 0%, а не 97%", gResetRows?[1].cells[0].text ?? "", "0%")
-check("по системам: ноль после сброса не красится", (gResetRows?[1].cells[0].bucket?.pct ?? 0) == 0)
-check("по системам: на слух", BarGrid.spoken(gRows ?? []).contains("Codex: "))
+check("конструктор: сброс Codex прошёл - 0%, а не 97%",
+      BarGrid.grid(gSpec, claude: gClaude, codex: gReset, stale: false, now: gNow)?[1][1].text ?? "", "0%")
+check("конструктор: время - к левому краю, проценты - к правому",
+      (BarGrid.grid(gSpec, claude: gClaude, codex: gCodex, stale: false, now: gNow)?[0][2].leading ?? false)
+      && !(BarGrid.grid(gSpec, claude: gClaude, codex: gCodex, stale: false, now: gNow)?[0][1].leading ?? true))
+check("конструктор: на слух",
+      BarGrid.spoken(gSpec, claude: gClaude, codex: gCodex, now: gNow),
+      L("Claude: окно 57%, сброс через \(g2), неделя 13% \u{00B7} Codex: окно 34%, сброс через \(g3), неделя 61%",
+        "Claude: window 57%, resets in \(g2), week 13% \u{00B7} Codex: window 34%, resets in \(g3), week 61%"))
+var gAll = BarGrid.Spec(); gAll.layout = .blocks; gAll.label = .letters
+gAll.fields = [.winPct, .weekLeft]; gAll.order = [.codex, .claude]
+check("конструктор: настройка строкой туда и обратно", BarGrid.decode(BarGrid.encode(gAll)) == gAll)
+check("конструктор: мусор в настройке - по умолчанию", BarGrid.decode("x|y|zz|qq") == BarGrid.Spec())
+check("конструктор: порядок без одной системы - она дописывается",
+      BarGrid.decode("rows|logo|wp|codex").order.map { $0.rawValue }.joined(separator: ","), "codex,claude")
+check("знаки: контур Claude начинается с хода пера", LogoPaths.ops(LogoPaths.claude).first?.0 == "m")
+check("знаки: контур OpenAI разобран целиком",
+      LogoPaths.ops(LogoPaths.openai).allSatisfy { op in
+          switch op.0 { case "m", "l": return op.1.count == 2
+                        case "c": return op.1.count == 6
+                        case "z": return op.1.isEmpty
+                        default: return false } })
 
 // Источник Codex: есть машины - только с них, к chatgpt.com с мака ни шагу.
 check("Codex: машин нет - свой запрос",

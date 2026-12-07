@@ -48,6 +48,7 @@ swiftc -swift-version 5 -o "$OUT" \
   Sources/AdaptiveRefresh.swift \
   Sources/Pace.swift \
   Sources/CodexUsage.swift \
+  Sources/LogoPaths.swift \
   Tests/main.swift
 
 "$OUT"

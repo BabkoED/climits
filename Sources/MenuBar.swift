@@ -534,21 +534,20 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         // ПО СИСТЕМАМ (1.25.0): Claude над Codex, окно и неделя колонками.
         // Поверх шаблона: его строка возвращается, как только галочку
         // сняли или Codex замолчал.
-        if Prefs.barBySystem,
-           let rows = BarGrid.rows(claude: u, codex: BarTitle.codex, stale: stale,
+        let cxNow = Prefs.codexEnabled ? CodexAPI.shared.usage : nil
+        if Prefs.barBySystem, Prefs.codexEnabled,
+           let grid = BarGrid.grid(Prefs.gridSpec, claude: u, codex: cxNow, stale: stale,
                                    codexStale: CodexAPI.shared.lastError != nil) {
-            let pct = u.worst?.pct ?? 0
-            let icon: BarImage.Icon = !template.contains("{icon}") ? .none
-                : (Prefs.barRing ? .ring(pct) : .glyph(Fmt.icon(for: pct)))
+            let gridRing = Prefs.gridRing
             var prefix = key
-            if alarm != nil && !ring { prefix = "\u{26A0} " + prefix }
-            button.image = BarImage.grid(rows: rows, icon: icon,
+            if alarm != nil && !gridRing { prefix = "\u{26A0} " + prefix }
+            button.image = BarImage.grid(grid, icon: gridRing ? .ring(u.worst?.pct ?? 0) : .none,
                                          height: NSStatusBar.system.thickness,
-                                         badge: ring ? badge : nil, trailing: trailing,
+                                         badge: gridRing ? badge : nil,
                                          prefix: prefix, ringColor: color)
             button.imagePosition = .imageOnly
             button.attributedTitle = NSAttributedString(string: "")
-            let spoken = BarGrid.spoken(rows)
+            let spoken = BarGrid.spoken(Prefs.gridSpec, claude: u, codex: cxNow)
             button.toolTip = spoken
             button.setAccessibilityLabel(spoken)
             return

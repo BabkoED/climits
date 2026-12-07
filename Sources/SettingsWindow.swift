@@ -260,12 +260,130 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
 
         return page([
             previewCard,
+            sectionTitle(L("Claude и Codex", "Claude and Codex")), gridCard(),
             customNote,
             sectionTitle(L("Значок", "Icon")), iconCard,
             sectionTitle(L("Что показывать", "What to show")), showCard,
             sectionTitle(L("Ещё в строке", "Also in the line")), extraCard,
             disclosure(L("Тонкая настройка", "Fine-tuning"), barTuning()),
         ])
+    }
+
+    // MARK: - Конструктор по системам (1.25.0)
+    //
+    // Антон 07.12.2026: «позволь настраивать в приложении отображаемое все.
+    // Может даже там конструктор расположения». Раскладка - картинками, как
+    // она и выглядит в строке меню; ниже - подпись, поля и порядок. Всё
+    // сразу видно в предпросмотре сверху.
+    private var gridTiles: [NSButton] = []
+    private var gridBody: NSView?
+
+    private func gridCard() -> NSView {
+        let on = check("barBySystem", L("Показывать по системам: Claude и Codex своими строками",
+                                        "Show by system: Claude and Codex on their own lines"),
+                       Prefs.barBySystem)
+        on.toolTip = L("Работает, когда включён Codex. Поверх выбора ниже: снял - вернулась прежняя строка.",
+                       "Works when Codex is on. Overrides the choices below: untick to get the old line back.")
+        let names: [BarGrid.Layout: String] = [.rows: L("Строки", "Rows"), .blocks: L("Блоки", "Blocks"),
+                                               .line: L("В строку", "One line")]
+        gridTiles = BarGrid.Layout.allCases.map { lay in
+            let b = NSButton(title: names[lay] ?? lay.rawValue, image: NSImage(),
+                             target: self, action: #selector(gridLayoutPicked(_:)))
+            b.imagePosition = .imageAbove
+            b.setButtonType(.momentaryPushIn)
+            b.bezelStyle = .regularSquare
+            b.identifier = NSUserInterfaceItemIdentifier("grid:" + lay.rawValue)
+            b.translatesAutoresizingMaskIntoConstraints = false
+            b.widthAnchor.constraint(equalToConstant: 168).isActive = true
+            b.heightAnchor.constraint(equalToConstant: 58).isActive = true
+            b.wantsLayer = true
+            b.layer?.cornerRadius = 8
+            return b
+        }
+        let tilesRow = NSStackView(views: gridTiles)
+        tilesRow.orientation = .horizontal
+        tilesRow.spacing = 10
+
+        let spec = Prefs.gridSpec
+        let labelSeg = NSSegmentedControl(labels: [L("Знак", "Logo"), L("Буквы", "Letters"), L("Нет", "None")],
+                                          trackingMode: .selectOne,
+                                          target: self, action: #selector(gridLabelPicked(_:)))
+        labelSeg.selectedSegment = BarGrid.Label.allCases.firstIndex(of: spec.label) ?? 0
+        let fieldsSeg = NSSegmentedControl(labels: [L("5ч %", "5h %"), L("5ч сброс", "5h reset"),
+                                                    L("Неделя %", "Week %"), L("Неделя сброс", "Week reset")],
+                                           trackingMode: .selectAny,
+                                           target: self, action: #selector(gridFieldsPicked(_:)))
+        for (i, f) in BarGrid.Field.allCases.enumerated() { fieldsSeg.setSelected(spec.fields.contains(f), forSegment: i) }
+        fieldsSeg.toolTip = L("«Сброс» - сколько осталось до сброса окна.", "\"Reset\" - time left until the window resets.")
+        let orderSeg = NSSegmentedControl(labels: [L("Claude первым", "Claude first"), L("Codex первым", "Codex first")],
+                                          trackingMode: .selectOne,
+                                          target: self, action: #selector(gridOrderPicked(_:)))
+        orderSeg.selectedSegment = spec.order.first == .codex ? 1 : 0
+        let ringBox = check("gridRing", L("Кольцо слева: самый нагруженный лимит Claude, с моделями",
+                                          "Ring on the left: the busiest Claude limit, models included"),
+                            Prefs.gridRing)
+
+        let body = NSStackView(views: [tilesRow, separator(),
+                                       line(L("Подпись", "Label"), labelSeg), separator(),
+                                       line(L("Показывать", "Show"), fieldsSeg), separator(),
+                                       line(L("Порядок", "Order"), orderSeg), separator(),
+                                       ringBox])
+        body.orientation = .vertical
+        body.alignment = .leading
+        body.spacing = 8
+        body.isHidden = !Prefs.barBySystem
+        gridBody = body
+        refreshGridTiles()
+        return CardView([on, body])
+    }
+
+    // Картинки плиток - тем же кодом, что и строка меню, на выдуманных
+    // цифрах и с текущими подписью и полями: выбор раскладки видно сразу.
+    private func refreshGridTiles() {
+        let current = Prefs.gridSpec
+        for b in gridTiles {
+            let raw = String((b.identifier?.rawValue ?? "grid:rows").dropFirst(5))
+            var spec = current
+            spec.layout = BarGrid.Layout(rawValue: raw) ?? .rows
+            if let g = BarGrid.grid(spec, claude: SettingsWindowController.sample,
+                                    codex: SettingsWindowController.sampleCodex, stale: false) {
+                b.image = BarImage.grid(g, icon: Prefs.gridRing ? .ring(62) : .none, height: 22)
+            }
+            let on = spec.layout == current.layout
+            b.layer?.borderWidth = on ? 2 : 0
+            b.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        }
+    }
+
+    private func setGrid(_ change: (inout BarGrid.Spec) -> Void) {
+        var s = Prefs.gridSpec
+        change(&s)
+        Prefs.gridSpec = s
+        refreshGridTiles()
+        applied()
+    }
+
+    @objc private func gridLayoutPicked(_ sender: NSButton) {
+        let raw = String((sender.identifier?.rawValue ?? "grid:rows").dropFirst(5))
+        setGrid { $0.layout = BarGrid.Layout(rawValue: raw) ?? .rows }
+    }
+
+    @objc private func gridLabelPicked(_ sender: NSSegmentedControl) {
+        let i = sender.selectedSegment
+        guard i >= 0 && i < BarGrid.Label.allCases.count else { return }
+        setGrid { $0.label = BarGrid.Label.allCases[i] }
+    }
+
+    @objc private func gridFieldsPicked(_ sender: NSSegmentedControl) {
+        var f: [BarGrid.Field] = []
+        for (i, x) in BarGrid.Field.allCases.enumerated() where sender.isSelected(forSegment: i) { f.append(x) }
+        // Пусто нельзя: строка меню без единой цифры ни на что не отвечает.
+        if f.isEmpty { f = [.winPct]; sender.setSelected(true, forSegment: 0) }
+        setGrid { $0.fields = f }
+    }
+
+    @objc private func gridOrderPicked(_ sender: NSSegmentedControl) {
+        setGrid { $0.order = sender.selectedSegment == 1 ? [.codex, .claude] : [.claude, .codex] }
     }
 
     // Цвета, пороги, шрифт и свой формат. Нужны редко, а места занимали
@@ -436,9 +554,6 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
                                     "Codex: limits from listed machines (none listed - from this one)"), Prefs.codexEnabled),
             check("codexInBar", L("Codex и в строке меню: «Cx 52%»", "Codex in the menu bar too: «Cx 52%»"),
                   Prefs.codexInBar),
-            check("barBySystem", L("Строка меню по системам: Claude над Codex, окно и неделя",
-                                   "Menu bar by system: Claude over Codex, window and week"),
-                  Prefs.barBySystem),
         ])
 
         let barGlyphs = fieldRow([
@@ -1084,7 +1199,11 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
             if !on { Notifier.cancelResets(prefix: "codex_") }
             applied(); return
         case "codexInBar": Prefs.codexInBar = on; applied(); return
-        case "barBySystem": Prefs.barBySystem = on; applied(); return
+        case "barBySystem":
+            Prefs.barBySystem = on
+            gridBody?.isHidden = !on
+            applied(); return
+        case "gridRing": Prefs.gridRing = on; refreshGridTiles(); applied(); return
         default: break
         }
         // При включённом «своём формате» выбор ДОПОЛНЯЕТ строку, а не
@@ -1370,11 +1489,10 @@ final class SettingsWindowController: NSWindowController, NSComboBoxDelegate {
             : (Prefs.barRing ? .ring(pct) : .glyph(Fmt.icon(for: pct)))
         // По системам - превью тем же видом, что и трей, иначе оно показывало
         // бы строку, которой в строке меню нет.
-        if Prefs.barBySystem, Prefs.codexEnabled, Prefs.codexInBar,
-           let rows = BarGrid.rows(claude: s, codex: SettingsWindowController.sampleCodex, stale: false) {
-            previewView.image = BarImage.grid(rows: rows, icon: icon,
-                                              height: NSStatusBar.system.thickness,
-                                              trailing: t.trimmingCharacters(in: .whitespaces).hasSuffix("{icon}"))
+        if Prefs.barBySystem, Prefs.codexEnabled,
+           let g = BarGrid.grid(Prefs.gridSpec, claude: s, codex: SettingsWindowController.sampleCodex, stale: false) {
+            previewView.image = BarImage.grid(g, icon: Prefs.gridRing ? .ring(pct) : .none,
+                                              height: NSStatusBar.system.thickness)
             return
         }
         previewView.image = BarImage.image(lines: lines, color: .labelColor, icon: icon,

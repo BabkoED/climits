@@ -114,35 +114,55 @@ enum BarImage {
         return img
     }
 
-    // Сетка по системам (1.25.0): подпись системы приглушённо, проценты
-    // колонками вправо - разряды стоят друг под другом. Каждая клетка
-    // красится по своей нагрузке: Codex на 90% краснеет сам, даже когда
-    // Claude спокоен. prefix - ключ входа или знак сбоя перед первой строкой.
-    static func grid(rows: [BarGrid.Row], icon: Icon, height: CGFloat,
+    // Сетка по системам (1.25.0): клетки колонками, знак системы, проценты
+    // вправо - разряды друг под другом, время влево. Каждая клетка красится
+    // по своей нагрузке: Codex на 90% краснеет сам, даже когда Claude
+    // спокоен. prefix - ключ входа или знак сбоя перед всей сеткой.
+    static func grid(_ g: BarGrid.Grid, icon: Icon, height: CGFloat,
                      badge: NSColor? = nil, trailing: Bool = false,
                      prefix: String = "", ringColor: NSColor = .labelColor) -> NSImage {
-        let font = stackFont(height: height)
+        let rows = g.count
+        let font = rows == 1 ? Palette.barFont : stackFont(height: height)
+        let logoSmall = max(9, min(14, (font.capHeight * 1.6).rounded()))
+        let logoBig = max(12, min(17, (height * 0.7).rounded()))
         func text(_ s: String, _ c: NSColor) -> NSAttributedString {
             return NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: c])
         }
-        let labels = rows.enumerated().map { i, r in
-            text((i == 0 ? prefix : "") + r.label, .secondaryLabelColor)
+        func colour(_ c: BarGrid.Cell) -> NSColor {
+            if case .letters = c.kind { return .secondaryLabelColor }
+            return c.bucket.map { Palette.titleColor(for: $0) } ?? .labelColor
         }
-        let cols = rows.map { $0.cells.count }.max() ?? 0
-        let cells: [[NSAttributedString]] = rows.map { r in
-            r.cells.map { c in text(c.text, c.bucket.map { Palette.titleColor(for: $0) } ?? .labelColor) }
+        func width(_ c: BarGrid.Cell) -> CGFloat {
+            switch c.kind {
+            case .logo: return c.spans ? logoBig : logoSmall
+            case .empty: return 0
+            default: return ceil(text(c.text, .labelColor).size().width)
+            }
         }
-        let labelW = ceil(labels.map { $0.size().width }.max() ?? 0)
-        var colW: [CGFloat] = []
-        for j in 0..<cols {
-            colW.append(ceil(cells.compactMap { j < $0.count ? $0[j].size().width : nil }.max() ?? 0))
-        }
-        // Зазор подписи - полпробела, между колонками - пробел с лишним:
-        // окно и неделя должны читаться двумя числами, а не одним.
+        let cols = g.map { $0.count }.max() ?? 0
+        var colW = [CGFloat](repeating: 0, count: cols)
+        for row in g { for (j, c) in row.enumerated() { colW[j] = max(colW[j], width(c)) } }
         let space = ceil(text(" ", .labelColor).size().width)
+        let gapCol = max(3, space).rounded()
         let gapLabel = max(2, space * 0.6).rounded()
-        let gapCol = max(4, space * 1.4).rounded()
-        let textW = labelW + colW.reduce(0) { $0 + gapCol + $1 } - gapCol + gapLabel
+        let gapGroup = max(7, space * 2.2).rounded()
+        // Зазор ПЕРЕД колонкой j: шире между системами, уже после знака.
+        var gapBefore = [CGFloat](repeating: 0, count: cols)
+        if let first = g.first {
+            for j in 1..<max(1, cols) where j < first.count {
+                let prev = first[j - 1], cur = first[j]
+                if colW[j] == 0 { continue }
+                if cur.group != prev.group { gapBefore[j] = gapGroup; continue }
+                switch prev.kind {
+                case .logo, .letters: gapBefore[j] = gapLabel
+                default: gapBefore[j] = colW[j - 1] == 0 ? 0 : gapCol
+                }
+            }
+        }
+        let prefixText = text(prefix, .labelColor)
+        let prefixW = prefix.isEmpty ? 0 : ceil(prefixText.size().width)
+        let gridW = zip(colW, gapBefore).reduce(0) { $0 + $1.0 + $1.1 }
+        let textW = prefixW + gridW
 
         var ringImage: NSImage? = nil
         var glyphText: NSAttributedString? = nil
@@ -151,8 +171,8 @@ enum BarImage {
         case .ring(let pct):
             ringImage = RingBar.image(percent: pct, color: ringColor, font: Palette.barFont,
                                       trailing: trailing, badge: badge)
-        case .glyph(let g):
-            glyphText = NSAttributedString(string: trailing ? " " + g : g + " ", attributes: [
+        case .glyph(let gl):
+            glyphText = NSAttributedString(string: trailing ? " " + gl : gl + " ", attributes: [
                 .font: Palette.barFont, .foregroundColor: ringColor])
         }
         let iconW = ringImage?.size.width ?? ceil(glyphText?.size().width ?? 0)
@@ -169,24 +189,74 @@ enum BarImage {
             if let r = ringImage {
                 let y = ((height - r.size.height) / 2).rounded()
                 r.draw(in: NSRect(x: iconX, y: y, width: r.size.width, height: r.size.height))
-            } else if let g = glyphText {
-                draw(g, barFont, x: iconX, bandY: 0, bandH: height)
+            } else if let gt = glyphText {
+                draw(gt, barFont, x: iconX, bandY: 0, bandH: height)
             }
-            let band = height / CGFloat(max(1, rows.count))
-            for (i, _) in rows.enumerated() {
-                // Первая строка - верхняя полоса.
+            if prefixW > 0 { draw(prefixText, font, x: textX, bandY: 0, bandH: height) }
+            let band = height / CGFloat(max(1, rows))
+            for (i, row) in g.enumerated() {
                 let bandY = height - band * CGFloat(i + 1)
-                draw(labels[i], font, x: textX, bandY: bandY, bandH: band)
-                var x = textX + labelW + gapLabel
-                for (j, c) in cells[i].enumerated() {
-                    // Вправо внутри колонки: разряды друг под другом.
-                    draw(c, font, x: x + colW[j] - ceil(c.size().width), bandY: bandY, bandH: band)
-                    x += colW[j] + gapCol
+                var x = textX + prefixW
+                for (j, c) in row.enumerated() {
+                    x += gapBefore[j]
+                    switch c.kind {
+                    case .logo(let sys):
+                        let side = c.spans ? logoBig : logoSmall
+                        // Во всю высоту - только из верхней строки, по центру.
+                        let y = c.spans ? ((height - side) / 2).rounded()
+                                        : (bandY + (band - side) / 2).rounded()
+                        if !c.spans || i == 0 {
+                            Logo.color(sys).setFill()
+                            Logo.path(sys, in: NSRect(x: x + (colW[j] - side) / 2, y: y,
+                                                      width: side, height: side)).fill()
+                        }
+                    case .empty:
+                        break
+                    default:
+                        let t = text(c.text, colour(c))
+                        let w = ceil(t.size().width)
+                        draw(t, font, x: c.leading ? x : x + colW[j] - w, bandY: bandY, bandH: band)
+                    }
+                    x += colW[j]
                 }
             }
             return true
         }
         img.isTemplate = false
         return img
+    }
+}
+
+// Знаки систем из LogoPaths: контур 24x24 с осью Y вниз - в прямоугольник
+// AppKit с осью вверх. Заливка чёт-нечет, как у SVG этих знаков: иначе
+// дыры в узле OpenAI залились бы сплошь.
+enum Logo {
+    private static let claudeOps = LogoPaths.ops(LogoPaths.claude)
+    private static let openaiOps = LogoPaths.ops(LogoPaths.openai)
+
+    static func color(_ s: BarGrid.System) -> NSColor {
+        // Фирменный терракотовый Claude; знак OpenAI - цветом текста, он
+        // у них одноцветный и в тёмной теме должен светлеть.
+        return s == .claude ? NSColor(srgbRed: 0.851, green: 0.467, blue: 0.341, alpha: 1) : .labelColor
+    }
+
+    static func path(_ s: BarGrid.System, in r: NSRect) -> NSBezierPath {
+        let p = NSBezierPath()
+        p.windingRule = .evenOdd
+        let k = r.width / 24
+        func pt(_ x: Double, _ y: Double) -> NSPoint {
+            return NSPoint(x: r.minX + CGFloat(x) * k, y: r.maxY - CGFloat(y) * k)
+        }
+        for (c, a) in (s == .claude ? claudeOps : openaiOps) {
+            switch c {
+            case "m" where a.count == 2: p.move(to: pt(a[0], a[1]))
+            case "l" where a.count == 2: p.line(to: pt(a[0], a[1]))
+            case "c" where a.count == 6:
+                p.curve(to: pt(a[4], a[5]), controlPoint1: pt(a[0], a[1]), controlPoint2: pt(a[2], a[3]))
+            case "z": p.close()
+            default: break
+            }
+        }
+        return p
     }
 }
