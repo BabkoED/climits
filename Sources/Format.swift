@@ -571,7 +571,10 @@ enum BarGrid {
 
     // nil - Codex в строку не просили или цифр его нет: тогда строка меню
     // прежняя, по шаблону, и одной системе сетка ни к чему.
-    static func rows(claude: Usage, codex: Usage?, stale: Bool, now: Date = Date()) -> [Row]? {
+    // codexStale - у Codex своя несвежесть: машина давно молчит или запрос
+    // не прошёл. Без неё «Cx 34%» висел бы как живой, когда моно молчит.
+    static func rows(claude: Usage, codex: Usage?, stale: Bool, codexStale: Bool = false,
+                     now: Date = Date()) -> [Row]? {
         guard let cx = codex else { return nil }
         let cxWin = cx.bucket("codex_primary")
         let cxWeek = cx.bucket("codex_secondary")
@@ -585,8 +588,9 @@ enum BarGrid {
         var cl = [cell(claude.session), cell(claude.bucket("seven_day"))]
         // Несвежие цифры Claude - тем же «~», что и в строке по шаблону.
         if stale { cl[1] = Cell(text: cl[1].text + "~", bucket: cl[1].bucket) }
-        return [Row(label: "Cl", cells: cl),
-                Row(label: "Cx", cells: [cell(cxWin), cell(cxWeek)])]
+        var cxCells = [cell(cxWin), cell(cxWeek)]
+        if codexStale { cxCells[1] = Cell(text: cxCells[1].text + "~", bucket: cxCells[1].bucket) }
+        return [Row(label: "Cl", cells: cl), Row(label: "Cx", cells: cxCells)]
     }
 
     // Для читалки экрана и подсказки при наведении: колонки без заголовков

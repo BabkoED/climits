@@ -535,7 +535,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         // Поверх шаблона: его строка возвращается, как только галочку
         // сняли или Codex замолчал.
         if Prefs.barBySystem,
-           let rows = BarGrid.rows(claude: u, codex: BarTitle.codex, stale: stale) {
+           let rows = BarGrid.rows(claude: u, codex: BarTitle.codex, stale: stale,
+                                   codexStale: CodexAPI.shared.lastError != nil) {
             let pct = u.worst?.pct ?? 0
             let icon: BarImage.Icon = !template.contains("{icon}") ? .none
                 : (Prefs.barRing ? .ring(pct) : .glyph(Fmt.icon(for: pct)))

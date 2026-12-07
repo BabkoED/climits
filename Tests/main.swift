@@ -2329,6 +2329,9 @@ check("по системам: без Codex - прежняя строка", BarGr
 let gStale = BarGrid.rows(claude: gClaude, codex: gCodex, stale: true, now: gNow)
 check("по системам: несвежий Claude - «~» у его недели", gStale?[0].cells[1].text ?? "", "13%~")
 check("по системам: Codex «~» не получает", gStale?[1].cells[1].text ?? "", "61%")
+let gCxStale = BarGrid.rows(claude: gClaude, codex: gCodex, stale: false, codexStale: true, now: gNow)
+check("по системам: моно молчит - «~» у недели Codex", gCxStale?[1].cells[1].text ?? "", "61%~")
+check("по системам: несвежий Codex не метит Claude", gCxStale?[0].cells[1].text ?? "", "13%")
 let gReset = CodexUsageParser.remote([
     "at": 1796599000.0,
     "primary": ["used_percent": 97.0, "window_minutes": 300, "resets_at": 1796599500.0],
